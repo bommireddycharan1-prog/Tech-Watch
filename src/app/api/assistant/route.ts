@@ -200,6 +200,41 @@ function detectImmediateAction(
   return { action: { type: "none" }, expression: "talking" };
 }
 
+function isGreetingOrSmallTalk(msg: string): { reply: string; expression: "happy" | "talking" } | null {
+  const cleaned = msg.toLowerCase().replace(/[^a-z\s]/g, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return { reply: "Yes, I'm here. Go ahead!", expression: "happy" };
+
+  if (
+    /^(hi+|hlo+|ihlo+|helo+|hello+|hey+|halo+|hai+|yo|sup|namaste|namaskaram|vanakkam|hola|good morning|good afternoon|good evening)$/.test(
+      cleaned
+    )
+  ) {
+    return { reply: "Hey! I'm listening. What can I help you with?", expression: "happy" };
+  }
+  if (/^(how are you|how r u|whats up|what is up|are you there|can you hear me|testing|test)$/.test(cleaned)) {
+    return { reply: "I'm here and hearing you clearly. What do you want to check?", expression: "happy" };
+  }
+  if (/^(thank you|thanks|tq|ok thanks|cool thanks|nice|awesome|great|good)$/.test(cleaned)) {
+    return { reply: "Anytime! Let me know what's next.", expression: "happy" };
+  }
+  if (/^(who are you|what is your name|what are you)$/.test(cleaned)) {
+    return {
+      reply: "I'm TechBot, your voice assistant inside TECH WATCH. I can open any page, search live news, and answer anything you ask.",
+      expression: "happy",
+    };
+  }
+  return null;
+}
+
+function cleanForSpeech(text: string): string {
+  return text
+    .replace(/[*#`_~>]+/g, "")
+    .replace(/\s+-\s+[A-Za-z0-9 .&|]+$/g, "")
+    .replace(/\u00e2\u20ac\u2122/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export async function POST(req: Request) {
   if (!verifyOrigin(req)) return jsonError("Invalid origin", 403);
 
@@ -215,6 +250,19 @@ export async function POST(req: Request) {
       expression: det.expression,
       action: det.action,
       provider: "action",
+      searchProvider: "none",
+      sources: [],
+    });
+  }
+
+  // Natural short responses for greetings & small talk (NEVER search news for "hlo"!)
+  const smallTalk = isGreetingOrSmallTalk(message);
+  if (smallTalk) {
+    return NextResponse.json({
+      reply: smallTalk.reply,
+      expression: smallTalk.expression,
+      action: { type: "none" },
+      provider: "greeting",
       searchProvider: "none",
       sources: [],
     });
@@ -283,11 +331,13 @@ export async function POST(req: Request) {
     ),
   ].join("\n");
 
-  const systemPrompt = `You are TechBot, a natural, unlimited, human-sounding voice assistant controlling the entire TECH WATCH platform.
+  const systemPrompt = `You are TechBot, a natural, warm, human-sounding voice assistant controlling the entire TECH WATCH platform.
 RULES:
 1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.).
-2. Answer ANY question completely and naturally — do NOT arbitrarily cut answers short. No markdown symbols, no bullet characters, no asterisks — speak smoothly like a real human conversation.
-3. Combine your knowledge with the LIVE WEB search results and TECH WATCH database below. Clearly mention if something is a rumor or prediction.
+2. Match your answer length naturally to the question:
+   - Short casual message or simple check-in -> 1 brief friendly sentence.
+   - Real question about news, AI, OpenAI, Claude, NVIDIA, Gemini, Groq, safety, rumors, or anything else -> give a clear, complete, natural spoken answer (no markdown, no bullets, no asterisks, no messy URLs or publisher tags).
+3. Combine your knowledge with the LIVE WEB search results and TECH WATCH database below. Clearly note rumors vs verified facts.
 4. NEVER ask "May I open this page?" — if the user wants to control anything in the app, return the action immediately!
 Available actions:
 - {"type":"navigate","target":"<one of: ${ALLOWED_ROUTES.join(", ")}>"}
@@ -377,15 +427,11 @@ Return ONLY valid JSON:
     }
   }
 
-  // Fallback with full natural headline details
-  const combined = [...webSearch.results, ...dbArticles.map((a) => ({ title: a.title, source: a.sourceName, snippet: a.summary }))];
-  const fallbackReply =
-    combined.length > 0
-      ? combined
-          .slice(0, 3)
-          .map((item) => `${item.title}, reported by ${item.source}.`)
-          .join(" ")
-      : "I heard you, and I'm ready to help control TECH WATCH or search live news. Just ask!";
+  // Clean natural fallback (single top headline, no messy paragraph dump)
+  const top = webSearch.results[0] || (dbArticles[0] ? { title: dbArticles[0].title, source: dbArticles[0].sourceName } : null);
+  const fallbackReply = top
+    ? `${cleanForSpeech(top.title)}, according to ${top.source}.`
+    : "Sorry, I didn't catch a clear question there. What would you like me to check or open?";
 
   return NextResponse.json({
     reply: fallbackReply,

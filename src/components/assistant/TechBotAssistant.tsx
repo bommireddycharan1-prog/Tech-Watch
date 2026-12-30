@@ -94,13 +94,11 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
       height={size}
       viewBox="0 0 64 64"
       className={
-        expression === "walking"
-          ? "animate-bounce"
-          : expression === "talking"
-            ? "drop-shadow-[0_0_16px_rgba(34,211,238,0.65)]"
-            : expression === "listening"
-              ? "drop-shadow-[0_0_16px_rgba(16,185,129,0.65)]"
-              : "drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
+        expression === "talking"
+          ? "drop-shadow-[0_0_14px_rgba(34,211,238,0.55)]"
+          : expression === "listening"
+            ? "drop-shadow-[0_0_14px_rgba(16,185,129,0.55)]"
+            : "drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
       }
     >
       <line x1="32" y1="5" x2="32" y2="14" stroke={antennaColor} strokeWidth="3" strokeLinecap="round" />
@@ -340,32 +338,32 @@ export function TechBotAssistant() {
         setPaused(true);
         pausedRef.current = true;
         setExpression("warning");
-        showUserCaption("Mic permission needed — allow Microphone in browser settings", 6000);
+        showUserCaption("Tap lock icon → Microphone → Allow", 6000);
         return;
       }
-      // Endless conversation: auto-restart on no-speech / aborted / network errors!
-      if (activeRef.current && !pausedRef.current) {
-        scheduleRestart(errCode === "network" ? 1500 : 350);
+      // Endless listening without flickering: calm restart gap
+      if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current) {
+        scheduleRestart(errCode === "network" ? 1800 : 750);
       }
     };
 
     rec.onend = () => {
-      if (!handled && lastTranscriptRef.current.trim() && activeRef.current && !pausedRef.current) {
+      if (!handled && lastTranscriptRef.current.trim() && activeRef.current && !pausedRef.current && !speakingRef.current) {
         commitTranscript(lastTranscriptRef.current);
         return;
       }
-      // Endless conversation: never leave the mic dead unless user paused/stopped!
-      if (activeRef.current && !pausedRef.current && !busyRef.current) {
-        scheduleRestart(400);
+      // Endless listening WITHOUT blinking back to idle between silent pauses
+      if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current) {
+        scheduleRestart(700);
       }
     };
 
     recRef.current = rec;
-    setExpression(speakingRef.current ? "talking" : "listening");
+    setExpression("listening");
     try {
       rec.start();
     } catch {
-      scheduleRestart(700);
+      scheduleRestart(900);
     }
   }, [cancelSpeech, clearRestartTimer, scheduleRestart, showUserCaption]);
 
@@ -384,6 +382,14 @@ export function TechBotAssistant() {
       if (chunks.length === 0) {
         onDone();
         return;
+      }
+
+      // Stop microphone while robot speaks so it NEVER hears its own voice / loops!
+      clearRestartTimer();
+      try {
+        recRef.current?.abort?.();
+      } catch {
+        // ignore
       }
 
       const myGen = ++speechGenRef.current;
@@ -409,21 +415,11 @@ export function TechBotAssistant() {
         utter.onend = () => speakNext();
         utter.onerror = () => speakNext();
         window.speechSynthesis.speak(utter);
-
-        // Allow barge-in listening right after starting first chunk
-        if (idx === 1) {
-          setTimeout(() => {
-            if (myGen === speechGenRef.current && activeRef.current && !pausedRef.current && speakingRef.current) {
-              busyRef.current = false;
-              startListeningRef.current();
-            }
-          }, 450);
-        }
       };
 
       speakNext();
     },
-    []
+    [clearRestartTimer]
   );
 
   const clickVisibleElementByText = useCallback((label: string) => {
@@ -653,16 +649,16 @@ export function TechBotAssistant() {
           className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
         >
           <span
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+            className={`w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300 ${
               paused
                 ? "bg-amber-400"
                 : expression === "listening"
-                  ? "bg-emerald-400 animate-ping"
+                  ? "bg-emerald-400"
                   : expression === "talking"
-                    ? "bg-cyan-400 animate-pulse"
+                    ? "bg-cyan-400"
                     : expression === "warning"
                       ? "bg-rose-400"
-                      : "bg-blue-400 animate-pulse"
+                      : "bg-blue-400"
             }`}
           />
           <button
