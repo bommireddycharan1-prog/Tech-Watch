@@ -51,6 +51,28 @@ const ROAM_SPOTS = [
   { bottom: 24, right: 210 },
 ];
 
+function splitIntoSpeechChunks(text: string): string[] {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= 180) return [clean];
+
+  const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+  const chunks: string[] = [];
+  let current = "";
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if ((current + " " + trimmed).trim().length <= 190) {
+      current = (current + " " + trimmed).trim();
+    } else {
+      if (current) chunks.push(current);
+      current = trimmed;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; size?: number }) {
   const eyeColor =
     expression === "listening"
@@ -145,11 +167,11 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
 }
 
 /**
- * Pure voice-first AI Assistant — NO chat box, NO manual language switcher!
- * - Minimal top bar with ONLY status dot + Mic + Pause/Resume + Mute + Stop.
- * - Floating dark/light-aware on-screen subtitle overlay that fades out automatically.
- * - True barge-in interruption: tap Mic/robot or start speaking to cut off current speech instantly.
- * - Immediate navigation inside TECH WATCH + TinyFish / live web search grounding.
+ * Endless Hands-Free Voice Assistant:
+ * - Shows ONLY the user's spoken input as an auto-fading floating subtitle (dark/light aware).
+ * - Speaks complete responses aloud in chunked utterances so long answers never cut off.
+ * - True endless loop: automatically keeps listening forever until Pause or Stop is tapped.
+ * - Full in-app control: navigate, search, scroll, theme, history, refresh, ingest, mark alerts read, click any visible button/link inside TECH WATCH.
  */
 export function TechBotAssistant() {
   const router = useRouter();
@@ -160,7 +182,7 @@ export function TechBotAssistant() {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [expression, setExpression] = useState<RobotExpression>("idle");
-  const [caption, setCaption] = useState<{ role: "user" | "assistant" | "system"; text: string } | null>(null);
+  const [userCaption, setUserCaption] = useState<string | null>(null);
   const [spotIndex, setSpotIndex] = useState(0);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
 
@@ -172,6 +194,7 @@ export function TechBotAssistant() {
   const mutedRef = useRef(false);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
+  const speechGenRef = useRef(0);
   const lastTranscriptRef = useRef("");
   const historyRef = useRef<HistoryTurn[]>([]);
   const pathnameRef = useRef(pathname);
@@ -182,18 +205,13 @@ export function TechBotAssistant() {
   historyRef.current = history;
   pathnameRef.current = pathname;
 
-  const showSubtitle = useCallback(
-    (role: "user" | "assistant" | "system", text: string, autoHideMs = 4500) => {
-      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
-      setCaption({ role, text });
-      if (autoHideMs > 0) {
-        captionTimerRef.current = setTimeout(() => {
-          setCaption(null);
-        }, autoHideMs);
-      }
-    },
-    []
-  );
+  const showUserCaption = useCallback((text: string, autoHideMs = 3800) => {
+    if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
+    setUserCaption(text);
+    if (autoHideMs > 0) {
+      captionTimerRef.current = setTimeout(() => setUserCaption(null), autoHideMs);
+    }
+  }, []);
 
   const clearRestartTimer = useCallback(() => {
     if (restartTimerRef.current) {
@@ -203,6 +221,7 @@ export function TechBotAssistant() {
   }, []);
 
   const cancelSpeech = useCallback(() => {
+    speechGenRef.current++;
     speakingRef.current = false;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -240,6 +259,19 @@ export function TechBotAssistant() {
     }
   }, []);
 
+  const scheduleRestart = useCallback(
+    (delayMs = 450) => {
+      clearRestartTimer();
+      if (!activeRef.current || pausedRef.current) return;
+      restartTimerRef.current = setTimeout(() => {
+        if (activeRef.current && !pausedRef.current && !busyRef.current) {
+          startListeningRef.current();
+        }
+      }, delayMs);
+    },
+    [clearRestartTimer]
+  );
+
   const startListening = useCallback(() => {
     clearRestartTimer();
     if (!activeRef.current || pausedRef.current || busyRef.current) return;
@@ -253,7 +285,6 @@ export function TechBotAssistant() {
 
     if (!SR) {
       setExpression("warning");
-      showSubtitle("system", "Use Chrome or Safari for voice conversation.", 6000);
       return;
     }
 
@@ -274,7 +305,6 @@ export function TechBotAssistant() {
       if (handled || !text.trim()) return;
       handled = true;
       lastTranscriptRef.current = "";
-      // Instant barge-in: cut off any ongoing speech immediately!
       if (speakingRef.current) cancelSpeech();
       processSpeechRef.current(text.trim());
     };
@@ -291,13 +321,12 @@ export function TechBotAssistant() {
 
       const preview = (finalStr || interim).trim();
       if (preview) {
-        // Immediate barge-in when user starts speaking over the robot
         if (speakingRef.current && preview.length >= 2) {
           cancelSpeech();
           busyRef.current = false;
         }
         lastTranscriptRef.current = preview;
-        showSubtitle("user", preview, 0);
+        showUserCaption(preview, 0);
       }
 
       if (finalStr.trim()) {
@@ -311,15 +340,12 @@ export function TechBotAssistant() {
         setPaused(true);
         pausedRef.current = true;
         setExpression("warning");
-        showSubtitle("system", "Tap lock icon → Microphone → Allow, then tap Mic.", 7000);
+        showUserCaption("Mic permission needed — allow Microphone in browser settings", 6000);
         return;
       }
-      if (errCode === "no-speech" && activeRef.current && !pausedRef.current) {
-        setExpression("idle");
-        return;
-      }
-      if (activeRef.current && !pausedRef.current && !busyRef.current) {
-        setExpression("idle");
+      // Endless conversation: auto-restart on no-speech / aborted / network errors!
+      if (activeRef.current && !pausedRef.current) {
+        scheduleRestart(errCode === "network" ? 1500 : 350);
       }
     };
 
@@ -328,93 +354,148 @@ export function TechBotAssistant() {
         commitTranscript(lastTranscriptRef.current);
         return;
       }
+      // Endless conversation: never leave the mic dead unless user paused/stopped!
       if (activeRef.current && !pausedRef.current && !busyRef.current) {
-        setExpression("idle");
+        scheduleRestart(400);
       }
     };
 
     recRef.current = rec;
-    setExpression("listening");
+    setExpression(speakingRef.current ? "talking" : "listening");
     try {
       rec.start();
     } catch {
-      setExpression("idle");
+      scheduleRestart(700);
     }
-  }, [cancelSpeech, clearRestartTimer, showSubtitle]);
+  }, [cancelSpeech, clearRestartTimer, scheduleRestart, showUserCaption]);
 
-  const speakNatural = useCallback(
+  const startListeningRef = useRef(startListening);
+  startListeningRef.current = startListening;
+
+  const speakFullReply = useCallback(
     (text: string, onDone: () => void) => {
-      showSubtitle("assistant", text, 0);
-
       if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
         speakingRef.current = false;
-        showSubtitle("assistant", text, 4500);
-        setTimeout(onDone, 1200);
+        onDone();
         return;
       }
 
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.rate = 1.03;
-        utter.pitch = 1.02;
+      const chunks = splitIntoSpeechChunks(text);
+      if (chunks.length === 0) {
+        onDone();
+        return;
+      }
 
-        let finished = false;
-        const doneOnce = () => {
-          if (finished) return;
-          finished = true;
+      const myGen = ++speechGenRef.current;
+      window.speechSynthesis.cancel();
+      speakingRef.current = true;
+      setExpression("talking");
+
+      let idx = 0;
+      const speakNext = () => {
+        if (myGen !== speechGenRef.current || !activeRef.current || pausedRef.current) {
           speakingRef.current = false;
-          // Auto-fade subtitle smoothly after speaking completes
-          showSubtitle("assistant", text, 3200);
+          return;
+        }
+        if (idx >= chunks.length) {
+          speakingRef.current = false;
           onDone();
-        };
+          return;
+        }
 
-        utter.onstart = () => {
-          speakingRef.current = true;
-          setExpression("talking");
-          // Enable real barge-in listening while talking on supported browsers
-          restartTimerRef.current = setTimeout(() => {
-            if (activeRef.current && !pausedRef.current && speakingRef.current) {
-              busyRef.current = false;
-              startListening();
-            }
-          }, 450);
-        };
-        utter.onend = doneOnce;
-        utter.onerror = doneOnce;
+        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+        utter.rate = 1.02;
+        utter.pitch = 1.02;
+        utter.onend = () => speakNext();
+        utter.onerror = () => speakNext();
         window.speechSynthesis.speak(utter);
 
-        // Mobile safety timeout if browser drops `onend`
-        setTimeout(doneOnce, Math.min(18_000, Math.max(4_000, text.length * 80)));
-      } catch {
-        speakingRef.current = false;
-        onDone();
-      }
+        // Allow barge-in listening right after starting first chunk
+        if (idx === 1) {
+          setTimeout(() => {
+            if (myGen === speechGenRef.current && activeRef.current && !pausedRef.current && speakingRef.current) {
+              busyRef.current = false;
+              startListeningRef.current();
+            }
+          }, 450);
+        }
+      };
+
+      speakNext();
     },
-    [showSubtitle, startListening]
+    []
   );
 
+  const clickVisibleElementByText = useCallback((label: string) => {
+    const needle = label.toLowerCase().trim();
+    if (!needle) return;
+    const candidates = Array.from(document.querySelectorAll("button, a"));
+    const match = candidates.find((el) => {
+      const txt = (el.textContent || "").toLowerCase().trim();
+      const aria = (el.getAttribute("aria-label") || "").toLowerCase().trim();
+      return (txt && txt.includes(needle)) || (aria && aria.includes(needle));
+    }) as HTMLElement | undefined;
+
+    if (match && !match.closest("[data-testid='techbot-topbar']")) {
+      walkToNextSpot();
+      match.click();
+    }
+  }, [walkToNextSpot]);
+
   const executeInAppAction = useCallback(
-    (action?: { type?: string; target?: string }) => {
+    async (action?: { type?: string; target?: string }) => {
       if (!action || !action.type || action.type === "none") return;
-      if (action.type === "navigate" && action.target && action.target.startsWith("/")) {
-        walkToNextSpot();
-        router.push(action.target);
-      } else if (action.type === "search" && action.target) {
-        walkToNextSpot();
-        router.push(`/search?q=${encodeURIComponent(action.target)}`);
-      } else if (action.type === "theme" && (action.target === "dark" || action.target === "light")) {
-        setTheme(action.target);
-      } else if (action.type === "scroll") {
-        walkToNextSpot();
-        if (action.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
-        else if (action.target === "bottom")
-          window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-        else if (action.target === "up") window.scrollBy({ top: -520, behavior: "smooth" });
-        else window.scrollBy({ top: 520, behavior: "smooth" });
+
+      switch (action.type) {
+        case "navigate":
+          if (action.target && action.target.startsWith("/")) {
+            walkToNextSpot();
+            router.push(action.target);
+          }
+          break;
+        case "search":
+          if (action.target) {
+            walkToNextSpot();
+            router.push(`/search?q=${encodeURIComponent(action.target)}`);
+          }
+          break;
+        case "theme":
+          if (action.target === "dark" || action.target === "light") setTheme(action.target);
+          break;
+        case "scroll":
+          walkToNextSpot();
+          if (action.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
+          else if (action.target === "bottom")
+            window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+          else if (action.target === "up") window.scrollBy({ top: -520, behavior: "smooth" });
+          else window.scrollBy({ top: 520, behavior: "smooth" });
+          break;
+        case "history":
+          walkToNextSpot();
+          if (action.target === "forward") window.history.forward();
+          else window.history.back();
+          break;
+        case "refresh":
+          window.location.reload();
+          break;
+        case "ingest":
+          walkToNextSpot();
+          fetch("/api/ingest/run", { method: "POST" }).catch(() => {});
+          break;
+        case "mark_notifications_read":
+          walkToNextSpot();
+          fetch("/api/notifications/mark-read", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ all: true }),
+          }).catch(() => {});
+          break;
+        case "click_text":
+          if (action.target) clickVisibleElementByText(action.target);
+          break;
       }
     },
-    [router, setTheme, walkToNextSpot]
+    [clickVisibleElementByText, router, setTheme, walkToNextSpot]
   );
 
   const processSpeech = useCallback(
@@ -430,7 +511,7 @@ export function TechBotAssistant() {
       }
 
       setExpression("thinking");
-      showSubtitle("user", transcript, 0);
+      showUserCaption(transcript, 3600);
 
       try {
         const res = await fetch("/api/assistant", {
@@ -439,7 +520,7 @@ export function TechBotAssistant() {
           body: JSON.stringify({
             message: transcript,
             currentPath: pathnameRef.current,
-            history: historyRef.current.slice(-6),
+            history: historyRef.current.slice(-10),
           }),
         });
         const data = (await res.json()) as {
@@ -448,9 +529,9 @@ export function TechBotAssistant() {
           action?: { type?: string; target?: string };
         };
 
-        const reply = data.reply || "Got it!";
+        const reply = data.reply || "Done.";
         setHistory((prev) => [
-          ...prev.slice(-8),
+          ...prev.slice(-10),
           { role: "user", content: transcript },
           { role: "assistant", content: reply },
         ]);
@@ -458,10 +539,10 @@ export function TechBotAssistant() {
         setExpression(data.expression || "happy");
         executeInAppAction(data.action);
 
-        speakNatural(reply, () => {
+        speakFullReply(reply, () => {
           busyRef.current = false;
           if (activeRef.current && !pausedRef.current) {
-            restartTimerRef.current = setTimeout(() => startListening(), 450);
+            scheduleRestart(350);
           } else {
             setExpression("idle");
           }
@@ -469,10 +550,12 @@ export function TechBotAssistant() {
       } catch {
         busyRef.current = false;
         setExpression("warning");
-        showSubtitle("system", "Connection issue — tap Mic to try again.", 4000);
+        if (activeRef.current && !pausedRef.current) {
+          scheduleRestart(1200);
+        }
       }
     },
-    [cancelSpeech, clearRestartTimer, executeInAppAction, showSubtitle, speakNatural, startListening]
+    [cancelSpeech, clearRestartTimer, executeInAppAction, scheduleRestart, showUserCaption, speakFullReply]
   );
 
   const processSpeechRef = useRef(processSpeech);
@@ -489,7 +572,7 @@ export function TechBotAssistant() {
       setPaused(true);
       pausedRef.current = true;
       setExpression("warning");
-      showSubtitle("system", "Tap lock icon → Microphone → Allow, then tap Mic.", 7000);
+      showUserCaption("Tap lock icon → Microphone → Allow", 6000);
       toast({
         type: "warning",
         title: "Microphone permission needed",
@@ -497,7 +580,7 @@ export function TechBotAssistant() {
       });
       return false;
     }
-  }, [showSubtitle, toast]);
+  }, [showUserCaption, toast]);
 
   const activateAssistant = async () => {
     unlockMobileSpeech();
@@ -537,7 +620,7 @@ export function TechBotAssistant() {
       busyRef.current = false;
       stopAllAudioAndMic();
       setExpression("idle");
-      showSubtitle("system", "Paused", 2000);
+      setUserCaption(null);
     }
   };
 
@@ -547,7 +630,7 @@ export function TechBotAssistant() {
     activeRef.current = false;
     pausedRef.current = false;
     busyRef.current = false;
-    setCaption(null);
+    setUserCaption(null);
     stopAllAudioAndMic();
     setExpression("idle");
   };
@@ -563,7 +646,7 @@ export function TechBotAssistant() {
 
   return (
     <>
-      {/* Minimal Clean Top Bar — ONLY status dot + controls (NO cluttered text, NO language picker!) */}
+      {/* Minimal Clean Top Bar — ONLY status dot + controls */}
       {active && (
         <div
           data-testid="techbot-topbar"
@@ -621,27 +704,19 @@ export function TechBotAssistant() {
         </div>
       )}
 
-      {/* On-Screen Auto-Fading Subtitle Overlay (Adapts to Dark & Light mode automatically!) */}
-      {active && caption && (
+      {/* Auto-fading on-screen subtitle showing ONLY what YOU spoke (Dark & Light mode aware!) */}
+      {active && userCaption && (
         <div
           data-testid="techbot-subtitle"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[55] max-w-[88vw] sm:max-w-xl px-5 py-3 rounded-2xl tw-surface border border-[var(--border-strong)] shadow-2xl text-center pointer-events-none transition-opacity duration-500"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[55] max-w-[88vw] sm:max-w-lg px-5 py-2.5 rounded-2xl tw-surface border border-[var(--border-strong)] shadow-2xl text-center pointer-events-none transition-opacity duration-500"
         >
-          <p
-            className={`text-sm sm:text-base font-medium leading-snug ${
-              caption.role === "user"
-                ? "text-blue-500"
-                : caption.role === "system"
-                  ? "text-amber-500"
-                  : "tw-text-primary"
-            }`}
-          >
-            {caption.role === "user" ? `“${caption.text}”` : caption.text}
+          <p className="text-sm sm:text-base font-medium tw-text-primary leading-snug">
+            “{userCaption}”
           </p>
         </div>
       )}
 
-      {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON — tap to interrupt & move!) */}
+      {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON — tap to interrupt!) */}
       <button
         data-testid="techbot-robot"
         onClick={() => (active ? interruptAndListen() : activateAssistant())}

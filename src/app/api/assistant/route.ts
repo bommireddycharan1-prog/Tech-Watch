@@ -34,29 +34,32 @@ const ALLOWED_ROUTES = [
 ] as const;
 
 const assistantSchema = z.object({
-  message: z.string().trim().min(1).max(1200),
+  message: z.string().trim().min(1).max(2000),
   currentPath: z.string().max(120).default("/"),
   history: z
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
-        content: z.string().max(1200),
+        content: z.string().max(4000),
       })
     )
-    .max(10)
+    .max(12)
     .default([]),
 });
 
 export interface AssistantAction {
-  type: "navigate" | "scroll" | "theme" | "search" | "focus" | "none";
+  type:
+    | "navigate"
+    | "scroll"
+    | "theme"
+    | "search"
+    | "history"
+    | "refresh"
+    | "ingest"
+    | "mark_notifications_read"
+    | "click_text"
+    | "none";
   target?: string;
-}
-
-function isGreeting(msg: string): boolean {
-  const cleaned = msg.toLowerCase().replace(/[^a-z\s]/g, "").trim();
-  return /^(hi|hii|hlo|hello|hey|heyy|yo|sup|namaste|vanakkam|hola|good morning|good afternoon|good evening|how are you)$/.test(
-    cleaned
-  );
 }
 
 function inferRouteFromHistory(history: Array<{ role: string; content: string }>): string | null {
@@ -84,20 +87,67 @@ function detectImmediateAction(
 } {
   const lower = msg.toLowerCase().trim();
 
+  // Theme
   if (/\b(light mode|white mode|day mode)\b/.test(lower)) {
     return { action: { type: "theme", target: "light" }, expression: "happy", quickReply: "Switched to light mode." };
   }
   if (/\b(dark mode|night mode)\b/.test(lower)) {
     return { action: { type: "theme", target: "dark" }, expression: "happy", quickReply: "Switched to dark mode." };
   }
-  if (/\b(scroll down|go down|next section|slide down)\b/.test(lower)) {
+
+  // Scrolling
+  if (/\b(scroll to bottom|go to bottom|bottom of page)\b/.test(lower)) {
+    return { action: { type: "scroll", target: "bottom" }, expression: "walking", quickReply: "Going to the bottom." };
+  }
+  if (/\b(scroll down|go down|next section|slide down|move down)\b/.test(lower)) {
     return { action: { type: "scroll", target: "down" }, expression: "walking", quickReply: "Scrolling down." };
   }
-  if (/\b(scroll up|go up|back to top|slide up)\b/.test(lower)) {
-    return { action: { type: "scroll", target: "top" }, expression: "walking", quickReply: "Back to the top." };
+  if (/\b(scroll up|go up|back to top|slide up|top of page)\b/.test(lower)) {
+    return { action: { type: "scroll", target: "top" }, expression: "walking", quickReply: "Going back to the top." };
   }
 
-  // Handle follow-up confirmations like "open it", "yes open", "yes", "go ahead"
+  // Browser history & refresh
+  if (/\b(go back|previous page|navigate back)\b/.test(lower)) {
+    return { action: { type: "history", target: "back" }, expression: "walking", quickReply: "Going back." };
+  }
+  if (/\b(go forward|next page)\b/.test(lower)) {
+    return { action: { type: "history", target: "forward" }, expression: "walking", quickReply: "Going forward." };
+  }
+  if (/\b(refresh page|reload page|refresh data|reload)\b/.test(lower)) {
+    return { action: { type: "refresh" }, expression: "happy", quickReply: "Refreshing the page now." };
+  }
+
+  // Project-wide actions
+  if (/\b(run ingestion|run all sources|update news|fetch latest|refresh sources|collect news)\b/.test(lower)) {
+    return { action: { type: "ingest" }, expression: "working" as "walking", quickReply: "Starting live data collection across all sources right now." };
+  }
+  if (/\b(mark all read|clear alerts|clear notifications|read all alerts)\b/.test(lower)) {
+    return { action: { type: "mark_notifications_read" }, expression: "happy", quickReply: "Marking all alerts as read." };
+  }
+
+  // Direct search command
+  const searchMatch = lower.match(/^(?:search|find|look up)\s+(?:for\s+)?(.+)$/);
+  if (searchMatch?.[1]?.trim()) {
+    const q = searchMatch[1].trim();
+    return {
+      action: { type: "search", target: q },
+      expression: "walking",
+      quickReply: `Searching TECH WATCH for ${q}.`,
+    };
+  }
+
+  // Direct click command inside the project
+  const clickMatch = lower.match(/^(?:click|tap|press)\s+(?:on\s+|the\s+)?(.+)$/);
+  if (clickMatch?.[1]?.trim()) {
+    const label = clickMatch[1].trim();
+    return {
+      action: { type: "click_text", target: label },
+      expression: "walking",
+      quickReply: `Clicking ${label} for you.`,
+    };
+  }
+
+  // Follow-up confirmation ("open it", "yes", "go ahead")
   if (/^(yes|yeah|yep|sure|okay|ok|open it|go ahead|yes open|yes please|open that)$/.test(lower)) {
     const inferred = inferRouteFromHistory(history);
     if (inferred) {
@@ -109,6 +159,7 @@ function detectImmediateAction(
     }
   }
 
+  // Open any page in TECH WATCH immediately
   const hasNavVerb = /\b(open|go to|show|take me|navigate|launch|switch to|visit)\b/.test(lower);
   const routeMap: Array<{ re: RegExp; route: string; label: string }> = [
     { re: /\b(openai|sam altman|chatgpt)\b/, route: "/companies/openai", label: "OpenAI" },
@@ -118,7 +169,7 @@ function detectImmediateAction(
     { re: /\b(groq|lpu)\b/, route: "/companies/groq", label: "Groq" },
     { re: /\b(models?|ai centre|ai center|compare)\b/, route: "/ai-centre", label: "AI Models" },
     { re: /\b(news|feed|articles?)\b/, route: "/news", label: "AI and Tech News" },
-    { re: /\b(risk|security|cve|alert|alerts)\b/, route: "/risk-radar", label: "Risk Radar" },
+    { re: /\b(risk|security|cve)\b/, route: "/risk-radar", label: "Risk Radar" },
     { re: /\b(evolution|changes?|what changed)\b/, route: "/evolution", label: "Evolution Tracker" },
     { re: /\b(radar|future|trends?)\b/, route: "/future-radar", label: "Future Radar" },
     { re: /\b(graph|map|relationship)\b/, route: "/knowledge-graph", label: "Relationship Map" },
@@ -127,7 +178,7 @@ function detectImmediateAction(
     { re: /\b(companies|labs)\b/, route: "/companies", label: "Companies" },
     { re: /\b(agents?|monitor)\b/, route: "/agents", label: "Research Agents" },
     { re: /\b(watchlist|watchlists|saved|bookmark|bookmarks)\b/, route: "/watchlists", label: "Watchlists" },
-    { re: /\b(notification|notifications)\b/, route: "/notifications", label: "Alerts" },
+    { re: /\b(notification|notifications|alerts?)\b/, route: "/notifications", label: "Alerts" },
     { re: /\b(settings?|keys?|api key|api keys)\b/, route: "/settings", label: "Settings" },
     { re: /\b(admin|console)\b/, route: "/admin", label: "Admin Console" },
     { re: /\b(research)\b/, route: "/research", label: "Research Engine" },
@@ -158,7 +209,6 @@ export async function POST(req: Request) {
   const { message, currentPath, history } = parsed.data;
   const det = detectImmediateAction(message, history);
 
-  // Instant immediate navigation/theme/scroll — never ask permission first!
   if (det.action.type !== "none") {
     return NextResponse.json({
       reply: det.quickReply || "Done!",
@@ -170,18 +220,7 @@ export async function POST(req: Request) {
     });
   }
 
-  if (isGreeting(message)) {
-    return NextResponse.json({
-      reply: "Hey! I'm listening. Ask me anything about AI news or the web, or tell me which page to open.",
-      expression: "happy",
-      action: { type: "none" },
-      provider: "greeting",
-      searchProvider: "none",
-      sources: [],
-    });
-  }
-
-  // Pull BOTH local DB intelligence AND live TinyFish / web search in parallel!
+  // Pull BOTH local DB intelligence AND live TinyFish / web search in parallel
   const stopWords = new Set([
     "the", "and", "for", "that", "this", "with", "about", "what", "when", "where", "who",
     "how", "open", "show", "tell", "give", "can", "you", "please", "from", "into", "our",
@@ -194,7 +233,7 @@ export async function POST(req: Request) {
     .filter((w) => w.length >= 2 && !stopWords.has(w))
     .slice(0, 6);
 
-  const [matchedArticles, latestArticles, webSearch] = await Promise.all([
+  const [matchedArticles, latestArticles, models, webSearch] = await Promise.all([
     keywords.length > 0
       ? prisma.article.findMany({
           where: {
@@ -205,15 +244,29 @@ export async function POST(req: Request) {
             ]),
           },
           orderBy: { publishedAt: "desc" },
-          take: 5,
+          take: 6,
           select: { title: true, summary: true, sourceName: true, publishedAt: true, canonicalUrl: true },
         })
       : Promise.resolve([]),
     prisma.article.findMany({
       where: { isDuplicateOf: null },
       orderBy: { publishedAt: "desc" },
-      take: 4,
+      take: 5,
       select: { title: true, summary: true, sourceName: true, publishedAt: true, canonicalUrl: true },
+    }),
+    prisma.aIModel.findMany({
+      where:
+        keywords.length > 0
+          ? {
+              OR: keywords.flatMap((k) => [
+                { name: { contains: k } },
+                { provider: { contains: k } },
+              ]),
+            }
+          : undefined,
+      orderBy: { releasedAt: "desc" },
+      take: 5,
+      select: { name: true, provider: true, contextWindow: true, inputPricePerM: true, hasFreeTier: true },
     }),
     liveWebSearch(message),
   ]);
@@ -223,22 +276,36 @@ export async function POST(req: Request) {
   const contextLines = [
     ...webSearch.results.map((w) => `[LIVE WEB] (${w.source}) ${w.title}: ${w.snippet}`),
     ...dbArticles.map(
-      (a) => `[TECH WATCH ${a.publishedAt.toISOString().slice(0, 10)}] (${a.sourceName}) ${a.title}: ${a.summary.slice(0, 180)}`
+      (a) => `[TECH WATCH ${a.publishedAt.toISOString().slice(0, 10)}] (${a.sourceName}) ${a.title}: ${a.summary.slice(0, 220)}`
+    ),
+    ...models.map(
+      (m) => `[MODEL] ${m.name} by ${m.provider} — ctx:${m.contextWindow ?? "N/A"}, in:$${m.inputPricePerM ?? "N/A"}/1M, free:${m.hasFreeTier}`
     ),
   ].join("\n");
 
-  const systemPrompt = `You are TechBot, a warm, natural, human-sounding voice assistant inside TECH WATCH.
+  const systemPrompt = `You are TechBot, a natural, unlimited, human-sounding voice assistant controlling the entire TECH WATCH platform.
 RULES:
-1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.). Never mention language settings.
-2. Speak naturally and concisely like a real human (1-3 smooth sentences, NO markdown, NO bullet lists, NO asterisks).
-3. Answer ANY question accurately using the LIVE WEB results (from TinyFish/web) and TECH WATCH database below. Clearly mention if something is a rumor or prediction.
-4. NEVER ask "May I open this page?" or "Would you like me to open it?" — if the user asked to open/show a page, JUST return the navigate action immediately!
-Available internal routes: ${ALLOWED_ROUTES.join(", ")}. Current page: ${currentPath}.
+1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.).
+2. Answer ANY question completely and naturally — do NOT arbitrarily cut answers short. No markdown symbols, no bullet characters, no asterisks — speak smoothly like a real human conversation.
+3. Combine your knowledge with the LIVE WEB search results and TECH WATCH database below. Clearly mention if something is a rumor or prediction.
+4. NEVER ask "May I open this page?" — if the user wants to control anything in the app, return the action immediately!
+Available actions:
+- {"type":"navigate","target":"<one of: ${ALLOWED_ROUTES.join(", ")}>"}
+- {"type":"search","target":"<query>"}
+- {"type":"theme","target":"dark|light"}
+- {"type":"scroll","target":"up|down|top|bottom"}
+- {"type":"history","target":"back|forward"}
+- {"type":"refresh"}
+- {"type":"ingest"}
+- {"type":"mark_notifications_read"}
+- {"type":"click_text","target":"<visible button or link label inside the app>"}
+- {"type":"none"}
+Current page: ${currentPath}.
 Return ONLY valid JSON:
-{"reply":"natural spoken answer","expression":"happy|thinking|talking|warning|walking","action":{"type":"navigate|scroll|theme|search|none","target":"optional route, dark/light, up/down/top, or search query"}}`;
+{"reply":"complete natural spoken response","expression":"happy|thinking|talking|warning|walking","action":{"type":"...","target":"..."}}`;
 
   const historyText = history
-    .slice(-6)
+    .slice(-10)
     .map((h) => `${h.role === "user" ? "User" : "TechBot"}: ${h.content}`)
     .join("\n");
 
@@ -258,19 +325,28 @@ Return ONLY valid JSON:
         action?: AssistantAction;
       };
 
+      const validActionTypes = [
+        "navigate",
+        "scroll",
+        "theme",
+        "search",
+        "history",
+        "refresh",
+        "ingest",
+        "mark_notifications_read",
+        "click_text",
+        "none",
+      ];
+
       let safeAction: AssistantAction = { type: "none" };
-      if (obj.action && typeof obj.action.type === "string") {
+      if (obj.action && validActionTypes.includes(obj.action.type)) {
         if (
           obj.action.type === "navigate" &&
           obj.action.target &&
           (ALLOWED_ROUTES as readonly string[]).includes(obj.action.target)
         ) {
           safeAction = { type: "navigate", target: obj.action.target };
-        } else if (obj.action.type === "theme" && (obj.action.target === "dark" || obj.action.target === "light")) {
-          safeAction = obj.action;
-        } else if (obj.action.type === "scroll" && obj.action.target) {
-          safeAction = obj.action;
-        } else if (obj.action.type === "search" && obj.action.target) {
+        } else if (obj.action.type !== "navigate") {
           safeAction = obj.action;
         }
       }
@@ -287,14 +363,11 @@ Return ONLY valid JSON:
         action: safeAction,
         provider: llm.provider,
         searchProvider: webSearch.provider,
-        sources: [
-          ...webSearch.results.slice(0, 2).map((w) => ({ title: w.title, url: w.url, source: w.source })),
-          ...dbArticles.slice(0, 2).map((a) => ({ title: a.title, url: a.canonicalUrl, source: a.sourceName })),
-        ],
+        sources: [],
       });
     } catch {
       return NextResponse.json({
-        reply: llm.text.replace(/[*#`]/g, "").slice(0, 380),
+        reply: llm.text.replace(/[*#`]/g, ""),
         expression: "talking",
         action: { type: "none" },
         provider: llm.provider,
@@ -304,11 +377,15 @@ Return ONLY valid JSON:
     }
   }
 
-  // Natural live-search fallback when LLM is temporarily unavailable
-  const topLive = webSearch.results[0] || (dbArticles[0] ? { title: dbArticles[0].title, source: dbArticles[0].sourceName } : null);
-  const fallbackReply = topLive
-    ? `Here's the latest I found live: ${topLive.title}, from ${topLive.source}.`
-    : "I'm listening — ask me about any latest AI news or tell me which page to open.";
+  // Fallback with full natural headline details
+  const combined = [...webSearch.results, ...dbArticles.map((a) => ({ title: a.title, source: a.sourceName, snippet: a.summary }))];
+  const fallbackReply =
+    combined.length > 0
+      ? combined
+          .slice(0, 3)
+          .map((item) => `${item.title}, reported by ${item.source}.`)
+          .join(" ")
+      : "I heard you, and I'm ready to help control TECH WATCH or search live news. Just ask!";
 
   return NextResponse.json({
     reply: fallbackReply,
@@ -316,6 +393,6 @@ Return ONLY valid JSON:
     action: { type: "none" },
     provider: "live-fallback",
     searchProvider: webSearch.provider,
-    sources: webSearch.results.slice(0, 3).map((w) => ({ title: w.title, url: w.url, source: w.source })),
+    sources: [],
   });
 }

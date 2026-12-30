@@ -158,8 +158,8 @@ export async function generateWithKeyPool(params: {
             body: JSON.stringify({
               contents: [{ parts: [{ text: `${params.system}\n\n${params.user}` }] }],
               generationConfig: {
-                temperature: 0.45,
-                maxOutputTokens: 450,
+                temperature: 0.5,
+                maxOutputTokens: 2048,
               },
             }),
             signal: AbortSignal.timeout(20_000),
