@@ -104,7 +104,7 @@ model UserPreference {
   notifySecurityAlerts Boolean  @default(true)
   notifyPriceChanges   Boolean  @default(true)
   notifyResearchTasks  Boolean  @default(true)
-  defaultCategories    String   @default("[]") @db.Text
+  defaultCategories    String?   @db.Text
   updatedAt            DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -194,8 +194,8 @@ model Article {
   companyId       String?
   importance      String   @default("MEDIUM")
   importanceScore Int      @default(50)
-  tags            String   @default("[]") @db.Text
-  entitiesJson    String   @default("[]") @db.Text
+  tags            String?   @db.Text
+  entitiesJson    String?   @db.Text
   aiStatus        String   @default("PENDING")
   isDuplicateOf   String?
   isDemo          Boolean  @default(false)
@@ -259,9 +259,9 @@ model AIModel {
   isOpenSource    Boolean   @default(false)
   isDeprecated    Boolean   @default(false)
   license         String?
-  modalities      String    @default("[\"text\"]") @db.Text
-  capabilities    String    @default("[]") @db.Text
-  benchmarksJson  String    @default("[]") @db.Text
+  modalities      String?    @db.Text
+  capabilities    String?    @db.Text
+  benchmarksJson  String?    @db.Text
   pricingVerified Boolean   @default(false)
   docsUrl         String?   @db.VarChar(512)
   announcementUrl String?   @db.VarChar(512)
@@ -292,7 +292,7 @@ model Product {
   announcementUrl String?  @db.VarChar(512)
   pricingInfo     String?  @db.Text
   pricingModel    String   @default("UNKNOWN")
-  featuresJson    String   @default("[]") @db.Text
+  featuresJson    String?   @db.Text
   targetAudience  String?  @db.Text
   sourceName      String
   launchedAt      DateTime
@@ -321,7 +321,7 @@ model Repository {
   license         String?
   latestRelease   String?
   releaseUrl      String?   @db.VarChar(512)
-  topicsJson      String    @default("[]") @db.Text
+  topicsJson      String?    @db.Text
   url             String    @db.VarChar(512)
   isTrending      Boolean   @default(false)
   growthScore     Float     @default(0)
@@ -342,8 +342,8 @@ model ResearchPaper {
   externalId  String   @unique
   title       String   @db.VarChar(512)
   summary     String   @db.LongText
-  authorsJson String   @default("[]") @db.Text
-  categories  String   @default("[]") @db.Text
+  authorsJson String?   @db.Text
+  categories  String?   @db.Text
   primaryCat  String?
   url         String   @db.VarChar(512)
   pdfUrl      String?  @db.VarChar(512)
@@ -427,9 +427,9 @@ model TrendObservation {
   trendScore      Float    @default(0)
   confidence      String   @default("MEDIUM")
   potentialImpact String   @default("MEDIUM")
-  evidenceJson    String   @default("[]") @db.LongText
-  relatedTechJson String   @default("[]") @db.Text
-  scoreBreakdown  String   @default("{}") @db.Text
+  evidenceJson    String?   @db.LongText
+  relatedTechJson String?   @db.Text
+  scoreBreakdown  String?   @db.Text
   updatedAt       DateTime @updatedAt
 
   @@index([trendScore])
@@ -444,7 +444,7 @@ model RiskAlert {
   riskCategory     String
   severity         String   @default("MEDIUM")
   cvssScore        Float?
-  affectedProducts String   @default("[]") @db.Text
+  affectedProducts String?   @db.Text
   advisoryUrl      String?  @db.VarChar(512)
   sourceName       String
   mitigation       String?  @db.Text
@@ -462,10 +462,10 @@ model Opportunity {
   problemIdentified    String   @db.Text
   relevantTechnology   String
   potentialUsers       String   @db.Text
-  supportingEvidence   String   @default("[]") @db.LongText
+  supportingEvidence   String?   @db.LongText
   existingAlternatives String?  @db.Text
   limitations          String?  @db.Text
-  suggestedSteps       String   @default("[]") @db.Text
+  suggestedSteps       String?   @db.Text
   generationMethod     String   @default("HYPOTHESIS_SIGNAL")
   confidence           String   @default("MEDIUM")
   createdAt            DateTime @default(now())
@@ -481,12 +481,12 @@ model AIAnalysis {
   provider       String
   model          String?
   summary        String   @db.Text
-  keyPointsJson  String   @default("[]") @db.Text
+  keyPointsJson  String?   @db.Text
   whatChanged    String?  @db.Text
   whyItMatters   String?  @db.Text
   whoIsAffected  String?  @db.Text
   whatsNext      String?  @db.Text
-  glossaryJson   String   @default("[]") @db.Text
+  glossaryJson   String?   @db.Text
   opportunities  String?  @db.Text
   implications   String?  @db.Text
   confidenceNote String?  @db.Text
@@ -502,7 +502,7 @@ model DailyBriefing {
   briefingDate     String   @unique
   title            String
   executiveSummary String   @db.Text
-  highlightsJson   String   @default("[]") @db.LongText
+  highlightsJson   String?   @db.LongText
   generationMethod String   @default("DETERMINISTIC")
   itemCount        Int      @default(0)
   createdAt        DateTime @default(now())
@@ -532,7 +532,7 @@ model ResearchMessage {
   sessionId     String
   role          String
   content       String   @db.LongText
-  citationsJson String   @default("[]") @db.LongText
+  citationsJson String?   @db.LongText
   method        String?
   createdAt     DateTime @default(now())
 
@@ -546,9 +546,9 @@ model ResearchTask {
   userId           String
   title            String    @db.VarChar(255)
   objective        String    @db.Text
-  categoriesJson   String    @default("[]") @db.Text
-  sourcesJson      String    @default("[]") @db.Text
-  keywordsJson     String    @default("[]") @db.Text
+  categoriesJson   String?    @db.Text
+  sourcesJson      String?    @db.Text
+  keywordsJson     String?    @db.Text
   frequencyMinutes Int       @default(1440)
   notifyOnMatch    Boolean   @default(true)
   status           String    @default("ACTIVE")
@@ -569,7 +569,7 @@ model ResearchExecution {
   status       String
   matchesCount Int       @default(0)
   summary      String    @db.Text
-  findingsJson String    @default("[]") @db.LongText
+  findingsJson String?    @db.LongText
   errorMessage String?   @db.Text
   durationMs   Int?
   startedAt    DateTime  @default(now())
