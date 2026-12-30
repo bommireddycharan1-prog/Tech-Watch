@@ -1,0 +1,668 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// AUTHENTICATION & USERS
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String
+  role          String    @default("USER") // USER | ANALYST | ADMIN
+  avatarUrl     String?
+  isActive      Boolean   @default(true)
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  emailOtps           EmailOtp[]
+  preferences         UserPreference?
+  bookmarks           Bookmark[]
+  readingHistory      ReadingHistory[]
+  watchlist           WatchlistItem[]
+  notifications       Notification[]
+  researchTasks       ResearchTask[]
+  researchSessions    ResearchSession[]
+  searchHistory       SearchHistory[]
+  auditLogs           AuditLog[]
+
+  @@index([role])
+}
+
+model EmailOtp {
+  id          String    @id @default(cuid())
+  userId      String
+  email       String
+  purpose     String // VERIFY_EMAIL | RESET_PASSWORD
+  codeHash    String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose, expiresAt])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model UserPreference {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  theme                String   @default("dark") // dark | light
+  emailNotifications   Boolean  @default(false)
+  inAppNotifications   Boolean  @default(true)
+  briefingFrequency    String   @default("daily") // daily | weekly | off
+  notifyNewModels      Boolean  @default(true)
+  notifyProductLaunch  Boolean  @default(true)
+  notifySecurityAlerts Boolean  @default(true)
+  notifyPriceChanges   Boolean  @default(true)
+  notifyResearchTasks  Boolean  @default(true)
+  defaultCategories    String   @default("[]") // JSON string[]
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// TAXONOMY & DATA SOURCES
+// ============================================================================
+
+model Category {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  icon        String?
+  color       String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  articles Article[]
+  sources  Source[]
+}
+
+model Source {
+  id               String    @id @default(cuid())
+  slug             String    @unique
+  name             String
+  type             String // RSS | ATOM | GITHUB | ARXIV | HACKERNEWS | OPENROUTER | ADVISORIES | API
+  url              String
+  categoryId       String?
+  enabled          Boolean   @default(true)
+  frequencyMinutes Int       @default(60)
+  rateLimitNote    String?
+  requiresAuth     Boolean   @default(false)
+  authEnvVar       String?
+  isOfficial       Boolean   @default(true)
+  lastSuccessAt    DateTime?
+  lastRunAt        DateTime?
+  lastError        String?
+  itemsCollected   Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  category Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  runs     SourceRun[]
+  articles Article[]
+
+  @@index([enabled, type])
+  @@index([categoryId])
+}
+
+model SourceRun {
+  id             String    @id @default(cuid())
+  sourceId       String
+  status         String // RUNNING | SUCCESS | PARTIAL | FAILED | SKIPPED
+  itemsFetched   Int       @default(0)
+  itemsCreated   Int       @default(0)
+  itemsUpdated   Int       @default(0)
+  itemsDuplicate Int       @default(0)
+  durationMs     Int?
+  errorMessage   String?
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+
+  source Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId, startedAt])
+  @@index([status])
+}
+
+// ============================================================================
+// CORE INTELLIGENCE CONTENT
+// ============================================================================
+
+model Article {
+  id               String   @id @default(cuid())
+  canonicalUrl     String   @unique
+  contentHash      String
+  title            String
+  summary          String
+  content          String?
+  author           String?
+  imageUrl         String?
+  categoryId       String?
+  sourceId         String?
+  sourceName       String
+  companyId        String?
+  importance       String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  importanceScore  Int      @default(50)
+  tags             String   @default("[]") // JSON string[]
+  entitiesJson     String   @default("[]") // JSON extracted entity names
+  aiStatus         String   @default("PENDING") // PENDING | ANALYZED | DETERMINISTIC | UNAVAILABLE | FAILED
+  isDuplicateOf    String?
+  isDemo           Boolean  @default(false)
+  publishedAt      DateTime
+  collectedAt      DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  source         Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  company        Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  analyses       AIAnalysis[]
+  readingHistory ReadingHistory[]
+
+  @@index([publishedAt])
+  @@index([categoryId, publishedAt])
+  @@index([importanceScore])
+  @@index([contentHash])
+  @@index([companyId])
+  @@index([sourceId])
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String
+  website     String?
+  blogUrl     String?
+  githubOrg   String?
+  headquarters String?
+  foundedYear Int?
+  category    String   @default("AI & Cloud")
+  logoColor   String   @default("#3b82f6")
+  isTracked   Boolean  @default(true)
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  articles Article[]
+  models   AIModel[]
+  products Product[]
+
+  @@index([isTracked])
+}
+
+model AIModel {
+  id              String    @id @default(cuid())
+  externalId      String    @unique
+  slug            String    @unique
+  name            String
+  provider        String
+  companyId       String?
+  category        String // LLM | REASONING | CODING | IMAGE_GEN | IMAGE_EDIT | VIDEO_GEN | AUDIO | MULTIMODAL | EMBEDDING | OPEN_SOURCE
+  version         String?
+  description     String?
+  contextWindow   Int?
+  inputPricePerM  Float? // USD per 1M input tokens (null = unavailable)
+  outputPricePerM Float? // USD per 1M output tokens (null = unavailable)
+  hasFreeTier     Boolean   @default(false)
+  apiAvailable    Boolean   @default(true)
+  isOpenSource    Boolean   @default(false)
+  isDeprecated    Boolean   @default(false)
+  license         String?
+  modalities      String    @default("[\"text\"]") // JSON string[]
+  capabilities    String    @default("[]") // JSON string[]
+  benchmarksJson  String    @default("[]") // JSON [{name, score, source}]
+  pricingVerified Boolean   @default(false)
+  docsUrl         String?
+  announcementUrl String?
+  sourceName      String    @default("OpenRouter Public Catalog")
+  releasedAt      DateTime?
+  lastSeenAt      DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([provider])
+  @@index([category])
+  @@index([hasFreeTier])
+  @@index([isOpenSource])
+  @@index([releasedAt])
+}
+
+model Product {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  name            String
+  description     String
+  companyName     String
+  companyId       String?
+  category        String // AI_APP | SAAS | DEV_TOOL | API | FRAMEWORK | CLOUD | HARDWARE | GADGET | MOBILE | AUTOMATION | PRODUCTIVITY
+  officialUrl     String
+  announcementUrl String?
+  pricingInfo     String?
+  pricingModel    String    @default("UNKNOWN") // FREE | FREEMIUM | PAID | OPEN_SOURCE | UNKNOWN
+  featuresJson    String    @default("[]")
+  targetAudience  String?
+  sourceName      String
+  launchedAt      DateTime
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([category, launchedAt])
+  @@index([pricingModel])
+  @@index([companyId])
+}
+
+model Repository {
+  id              String    @id @default(cuid())
+  externalId      String    @unique
+  fullName        String    @unique
+  name            String
+  owner           String
+  description     String?
+  language        String?
+  stars           Int       @default(0)
+  prevStars       Int       @default(0)
+  forks           Int       @default(0)
+  openIssues      Int       @default(0)
+  license         String?
+  latestRelease   String?
+  releaseUrl      String?
+  topicsJson      String    @default("[]")
+  url             String
+  isTrending      Boolean   @default(false)
+  growthScore     Float     @default(0)
+  repoCreatedAt   DateTime?
+  repoUpdatedAt   DateTime
+  lastCollectedAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([language])
+  @@index([stars])
+  @@index([isTrending, growthScore])
+  @@index([repoUpdatedAt])
+}
+
+model ResearchPaper {
+  id          String   @id @default(cuid())
+  externalId  String   @unique
+  title       String
+  summary     String
+  authorsJson String   @default("[]")
+  categories  String   @default("[]") // e.g. ["cs.AI", "cs.LG"]
+  primaryCat  String?
+  url         String
+  pdfUrl      String?
+  sourceName  String   @default("arXiv")
+  publishedAt DateTime
+  collectedAt DateTime @default(now())
+
+  @@index([primaryCat, publishedAt])
+  @@index([publishedAt])
+}
+
+model Technology {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  category    String
+  description String?
+  mentions    Int      @default(1)
+  trendScore  Float    @default(0)
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@index([trendScore])
+}
+
+// ============================================================================
+// INTELLIGENCE ENGINES: GRAPH, EVOLUTION, RADAR, RISK, OPPORTUNITIES
+// ============================================================================
+
+model EntityRelationship {
+  id           String   @id @default(cuid())
+  sourceType   String // COMPANY | MODEL | PRODUCT | REPOSITORY | TECHNOLOGY | PAPER
+  sourceId     String
+  sourceLabel  String
+  relation     String // DEVELOPS | POWERS | INTEGRATES_WITH | BUILT_WITH | ANNOUNCES | RELATED_TO | AFFECTS
+  targetType   String
+  targetId     String
+  targetLabel  String
+  evidenceUrl  String?
+  evidenceNote String?
+  confidence   Float    @default(0.8)
+  createdAt    DateTime @default(now())
+
+  @@unique([sourceType, sourceId, relation, targetType, targetId])
+  @@index([sourceType, sourceId])
+  @@index([targetType, targetId])
+}
+
+model HistoricalChange {
+  id            String   @id @default(cuid())
+  entityType    String // AI_MODEL | REPOSITORY | PRODUCT | API | SOURCE
+  entityId      String
+  entityName    String
+  field         String // inputPricePerM | outputPricePerM | contextWindow | hasFreeTier | isDeprecated | latestRelease | version | pricingInfo
+  previousValue String?
+  newValue      String?
+  changeType    String // PRICE_CHANGE | QUOTA_CHANGE | VERSION_UPDATE | DEPRECATION | RELEASE | STATUS_CHANGE | FEATURE_UPDATE
+  impact        String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  sourceUrl     String?
+  verified      Boolean  @default(true)
+  changeHash    String   @unique
+  detectedAt    DateTime @default(now())
+
+  @@index([entityType, detectedAt])
+  @@index([changeType, detectedAt])
+  @@index([impact])
+}
+
+model TrendObservation {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  category        String
+  description     String
+  firstDetectedAt DateTime @default(now())
+  lastObservedAt  DateTime @default(now())
+  signalCount     Int      @default(1)
+  sourceDiversity Int      @default(1)
+  recencyScore    Float    @default(0)
+  growthScore     Float    @default(0)
+  trendScore      Float    @default(0) // explainable 0-100 score
+  confidence      String   @default("MEDIUM") // LOW | MEDIUM | HIGH
+  potentialImpact String   @default("MEDIUM") // LOW | MEDIUM | HIGH
+  evidenceJson    String   @default("[]") // JSON [{title, url, source, date}]
+  relatedTechJson String   @default("[]")
+  scoreBreakdown  String   @default("{}") // JSON {frequency, diversity, recency, growth}
+  updatedAt       DateTime @updatedAt
+
+  @@index([trendScore])
+  @@index([category])
+}
+
+model RiskAlert {
+  id               String   @id @default(cuid())
+  externalId       String   @unique
+  title            String
+  description      String
+  riskCategory     String // CVE | SECURITY_ADVISORY | DEPRECATED_MODEL | API_SUNSET | PRICE_INCREASE | LICENSE_CHANGE | SERVICE_DISRUPTION
+  severity         String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  cvssScore        Float?
+  affectedProducts String   @default("[]") // JSON string[]
+  advisoryUrl      String?
+  sourceName       String
+  mitigation       String?
+  publishedAt      DateTime
+  collectedAt      DateTime @default(now())
+
+  @@index([severity, publishedAt])
+  @@index([riskCategory, publishedAt])
+}
+
+model Opportunity {
+  id                  String   @id @default(cuid())
+  slug                String   @unique
+  title               String
+  problemIdentified   String
+  relevantTechnology  String
+  potentialUsers      String
+  supportingEvidence  String   @default("[]") // JSON [{title, url, source}]
+  existingAlternatives String?
+  limitations         String?
+  suggestedSteps      String   @default("[]") // JSON string[]
+  generationMethod    String   @default("HYPOTHESIS_SIGNAL") // HYPOTHESIS_AI | HYPOTHESIS_SIGNAL
+  confidence          String   @default("MEDIUM")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model AIAnalysis {
+  id             String   @id @default(cuid())
+  articleId      String
+  method         String // AI | DETERMINISTIC
+  provider       String // openai | anthropic | gemini | local-extractive
+  model          String?
+  summary        String
+  keyPointsJson  String   @default("[]")
+  whatChanged    String?
+  whyItMatters   String?
+  whoIsAffected  String?
+  whatsNext      String?
+  glossaryJson   String   @default("[]") // [{term, explanation}]
+  opportunities  String?
+  implications   String?
+  confidenceNote String?
+  createdAt      DateTime @default(now())
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, createdAt])
+}
+
+model DailyBriefing {
+  id               String   @id @default(cuid())
+  briefingDate     String   @unique // YYYY-MM-DD
+  title            String
+  executiveSummary String
+  highlightsJson   String   @default("[]") // JSON sections with article links
+  generationMethod String   @default("DETERMINISTIC") // AI | DETERMINISTIC
+  itemCount        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ============================================================================
+// RESEARCH ENGINE & AUTONOMOUS AGENTS
+// ============================================================================
+
+model ResearchSession {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  isSaved   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ResearchMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ResearchMessage {
+  id            String   @id @default(cuid())
+  sessionId     String
+  role          String // USER | ASSISTANT
+  content       String
+  citationsJson String   @default("[]") // JSON [{title, url, source, date, type}]
+  method        String? // AI | DETERMINISTIC_RAG
+  createdAt     DateTime @default(now())
+
+  session ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
+
+model ResearchTask {
+  id               String    @id @default(cuid())
+  userId           String
+  title            String
+  objective        String
+  categoriesJson   String    @default("[]")
+  sourcesJson      String    @default("[]")
+  keywordsJson     String    @default("[]")
+  frequencyMinutes Int       @default(1440) // daily default
+  notifyOnMatch    Boolean   @default(true)
+  status           String    @default("ACTIVE") // ACTIVE | PAUSED
+  lastRunAt        DateTime?
+  lastResultCount  Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions ResearchExecution[]
+
+  @@index([userId, status])
+}
+
+model ResearchExecution {
+  id            String    @id @default(cuid())
+  taskId        String
+  status        String // SUCCESS | NO_MATCHES | FAILED
+  matchesCount  Int       @default(0)
+  summary       String
+  findingsJson  String    @default("[]") // JSON [{title, url, source, type, date}]
+  errorMessage  String?
+  durationMs    Int?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  task ResearchTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, startedAt])
+}
+
+// ============================================================================
+// PERSONALISATION, NOTIFICATIONS & LOGGING
+// ============================================================================
+
+model WatchlistItem {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String // COMPANY | MODEL | PRODUCT | REPOSITORY | TECHNOLOGY | TOPIC
+  entityId   String
+  label      String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, entityType, entityId])
+  @@index([userId])
+}
+
+model Bookmark {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String // ARTICLE | MODEL | PRODUCT | REPOSITORY | PAPER
+  entityId   String
+  title      String
+  url        String?
+  sourceName String?
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, entityType, entityId])
+  @@index([userId, createdAt])
+}
+
+model ReadingHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  articleId String
+  readAt    DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@index([userId, readAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String // NEW_MODEL | PRODUCT_LAUNCH | COMPANY_NEWS | GITHUB_RELEASE | TRENDING | PRICE_CHANGE | QUOTA_CHANGE | SECURITY_ALERT | DEPRECATION | RESEARCH_RESULT | SYSTEM
+  title     String
+  message   String
+  linkUrl   String?
+  severity  String   @default("INFO") // INFO | WARNING | CRITICAL
+  dedupeKey String   @unique
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model SearchHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  query       String
+  category    String?
+  resultCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String
+  resourceId String?
+  details    String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([action])
+}

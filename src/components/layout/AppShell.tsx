@@ -1,0 +1,382 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Activity,
+  Bell,
+  Bookmark,
+  Bot,
+  Brain,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Compass,
+  GitCompare,
+  LayoutDashboard,
+  Lightbulb,
+  LogIn,
+  LogOut,
+  Menu,
+  Moon,
+  Network,
+  Newspaper,
+  Package,
+  Radar,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  User,
+  X,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/components/providers/AppProviders";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
+}
+
+const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+  {
+    title: "Command",
+    items: [
+      { href: "/", label: "Overview", icon: LayoutDashboard },
+      { href: "/search", label: "Global Search", icon: Search },
+    ],
+  },
+  {
+    title: "Intelligence",
+    items: [
+      { href: "/ai-centre", label: "AI Intelligence", icon: Brain },
+      { href: "/news", label: "Tech News", icon: Newspaper },
+      { href: "/products", label: "Product Tracker", icon: Package },
+      { href: "/developers", label: "Developer Hub", icon: Code2 },
+      { href: "/companies", label: "Companies", icon: Building2 },
+    ],
+  },
+  {
+    title: "Discovery",
+    items: [
+      { href: "/future-radar", label: "Future Radar", icon: Radar },
+      { href: "/knowledge-graph", label: "Relationship Map", icon: Network },
+      { href: "/evolution", label: "Evolution Tracker", icon: GitCompare },
+      { href: "/risk-radar", label: "Risk Radar", icon: ShieldAlert },
+      { href: "/opportunities", label: "Opportunities", icon: Lightbulb },
+    ],
+  },
+  {
+    title: "Workspace",
+    items: [
+      { href: "/research", label: "Research Engine", icon: Sparkles },
+      { href: "/agents", label: "Research Agents", icon: Bot },
+      { href: "/watchlists", label: "Watchlists & Saved", icon: Bookmark },
+      { href: "/notifications", label: "Alerts", icon: Bell },
+    ],
+  },
+  {
+    title: "System",
+    items: [
+      { href: "/settings", label: "Settings", icon: Settings },
+      { href: "/admin", label: "Admin Console", icon: ShieldCheck, adminOnly: true },
+    ],
+  },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { theme, toggleTheme, user, unreadCount, refreshAuth, toast } = useApp();
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setUserMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        router.push("/search");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [router]);
+
+  const handleGlobalSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (q) router.push(`/search?q=${encodeURIComponent(q)}`);
+    else router.push("/search");
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    await refreshAuth();
+    toast({ type: "info", title: "Signed out successfully" });
+    router.push("/");
+  };
+
+  const SidebarContent = (
+    <div className="flex flex-col h-full">
+      {/* Brand */}
+      <div className={cn("flex items-center gap-3 h-16 px-4 border-b border-[var(--border-subtle)] shrink-0", collapsed && "justify-center px-2")}>
+        <Link href="/" className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
+            <Activity className="w-4 h-4 text-slate-950 stroke-[2.5]" />
+          </div>
+          {!collapsed && (
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-tight tw-text-primary leading-none">
+                TECH <span className="text-blue-400">WATCH</span>
+              </div>
+              <div className="text-[10px] font-mono tw-text-muted tracking-wider mt-0.5 truncate">
+                INTELLIGENCE OS
+              </div>
+            </div>
+          )}
+        </Link>
+      </div>
+
+      {/* Nav links */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+        {NAV_GROUPS.map((group) => {
+          const items = group.items.filter((it) => !it.adminOnly || user?.role === "ADMIN");
+          if (items.length === 0) return null;
+          return (
+            <div key={group.title}>
+              {!collapsed && (
+                <p className="px-2.5 mb-1.5 text-[10px] font-mono uppercase tracking-widest tw-text-muted">
+                  {group.title}
+                </p>
+              )}
+              <ul className="space-y-0.5">
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active =
+                    item.href === "/"
+                      ? pathname === "/"
+                      : pathname === item.href || pathname.startsWith(item.href + "/");
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        title={collapsed ? item.label : undefined}
+                        className={cn(
+                          "flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition relative",
+                          collapsed && "justify-center px-2",
+                          active
+                            ? "bg-blue-600/15 text-blue-400 border border-blue-500/25"
+                            : "tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary border border-transparent"
+                        )}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        {!collapsed && <span className="truncate">{item.label}</span>}
+                        {!collapsed && item.href === "/notifications" && unreadCount > 0 && (
+                          <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-rose-500 text-white leading-none">
+                            {unreadCount > 99 ? "99+" : unreadCount}
+                          </span>
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Collapse Toggle (desktop) */}
+      <div className="hidden lg:flex items-center justify-between px-3 py-2.5 border-t border-[var(--border-subtle)]">
+        {!collapsed && (
+          <div className="flex items-center gap-1.5 text-[11px] tw-text-muted">
+            <Compass className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Live Intelligence</span>
+          </div>
+        )}
+        <button
+          onClick={() => setCollapsed((c) => !c)}
+          className="p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary cursor-pointer ml-auto"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex tw-canvas">
+      {/* Desktop sidebar */}
+      <aside
+        className={cn(
+          "hidden lg:block shrink-0 tw-sidebar sticky top-0 h-screen transition-all duration-200 z-30",
+          collapsed ? "w-[68px]" : "w-[244px]"
+        )}
+      >
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile sidebar drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+          <aside className="relative w-64 max-w-[82vw] tw-sidebar h-full z-10 shadow-2xl">
+            <button
+              onClick={() => setMobileOpen(false)}
+              className="absolute top-4 right-3 p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary"
+              aria-label="Close navigation"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Topbar */}
+        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 flex items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/85 backdrop-blur-md">
+          <button
+            onClick={() => setMobileOpen(true)}
+            className="lg:hidden p-2 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary"
+            aria-label="Open navigation"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Search bar */}
+          <form onSubmit={handleGlobalSearch} className="flex-1 max-w-md relative">
+            <Search className="w-4 h-4 tw-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search AI models, news, repos, companies…"
+              className="w-full h-9 pl-9 pr-14 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60 transition"
+            />
+            <span className="hidden sm:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono tw-text-muted border border-[var(--border-subtle)] rounded px-1.5 py-0.5">
+              ⌘K
+            </span>
+          </form>
+
+          <div className="ml-auto flex items-center gap-2">
+            {/* Theme Toggle */}
+            <button
+              onClick={toggleTheme}
+              className="p-2 rounded-xl hover:bg-[var(--bg-surface-hover)] tw-text-secondary hover:tw-text-primary transition cursor-pointer"
+              aria-label="Toggle color theme"
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            {/* Notifications */}
+            <Link
+              href="/notifications"
+              className="relative p-2 rounded-xl hover:bg-[var(--bg-surface-hover)] tw-text-secondary hover:tw-text-primary transition"
+              aria-label="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500" />
+              )}
+            </Link>
+
+            {/* User profile / Auth */}
+            {user ? (
+              <div className="relative">
+                <button
+                  onClick={() => setUserMenuOpen((o) => !o)}
+                  className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-xl hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] transition cursor-pointer"
+                >
+                  <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-[11px] font-bold text-white">
+                    {user.name.slice(0, 1).toUpperCase()}
+                  </div>
+                  <span className="hidden sm:inline text-xs font-medium tw-text-primary max-w-[120px] truncate">
+                    {user.name}
+                  </span>
+                </button>
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-56 tw-surface rounded-2xl p-2 shadow-2xl z-40">
+                    <div className="px-3 py-2 border-b border-[var(--border-subtle)] mb-1">
+                      <p className="text-xs font-semibold tw-text-primary truncate">{user.name}</p>
+                      <p className="text-[11px] tw-text-muted truncate">{user.email}</p>
+                      <span className="inline-block mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400">
+                        {user.role}
+                      </span>
+                    </div>
+                    <Link
+                      href="/watchlists"
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary"
+                    >
+                      <Bookmark className="w-3.5 h-3.5" /> Watchlists & Saved
+                    </Link>
+                    <Link
+                      href="/settings"
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary"
+                    >
+                      <User className="w-3.5 h-3.5" /> Preferences
+                    </Link>
+                    {user.role === "ADMIN" && (
+                      <Link
+                        href="/admin"
+                        className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-blue-400 hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" /> Admin Console
+                      </Link>
+                    )}
+                    <button
+                      onClick={handleLogout}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-rose-400 hover:bg-rose-500/10 cursor-pointer mt-1"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Sign Out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In
+              </Link>
+            )}
+          </div>
+        </header>
+
+        {/* Page Body */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
+          {children}
+        </main>
+
+        {/* Subtle Footer */}
+        <footer className="border-t border-[var(--border-subtle)] px-4 sm:px-6 lg:px-8 py-4 text-xs tw-text-muted flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong className="tw-text-secondary">TECH WATCH</strong> — Monitor the Present. Understand the Changes. Discover the Future.
+          </span>
+          <span className="font-mono text-[11px]">
+            Real public intelligence · Transparent source attribution
+          </span>
+        </footer>
+      </div>
+    </div>
+  );
+}
