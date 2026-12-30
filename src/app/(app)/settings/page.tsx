@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Lock, Moon, Save, Sun } from "lucide-react";
 import { Button, Card, EmptyState, Input, PageHeader, Select } from "@/components/ui/primitives";
 import { MobileAppCard } from "@/components/pwa/MobileAppCard";
+import { AIKeysManager } from "@/components/settings/AIKeysManager";
 import { useApp } from "@/components/providers/AppProviders";
 
 export default function SettingsPage() {
@@ -90,6 +91,7 @@ export default function SettingsPage() {
       </Card>
 
       <MobileAppCard />
+      <AIKeysManager />
 
       {!user ? (
         <EmptyState

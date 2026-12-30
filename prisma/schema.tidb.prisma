@@ -688,3 +688,24 @@ model AuditLog {
   @@index([createdAt])
   @@index([action])
 }
+
+model AIKeyConfig {
+  id         String    @id @default(cuid())
+  provider   String    @db.VarChar(32)
+  label      String
+  apiKeyEnc  String    @db.Text
+  keyMask    String    @db.VarChar(64)
+  model      String?
+  baseUrl    String?   @db.VarChar(512)
+  accountId  String?
+  isActive   Boolean   @default(true)
+  isPrimary  Boolean   @default(false)
+  priority   Int       @default(10)
+  lastError  String?   @db.Text
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([provider, isActive])
+  @@index([isPrimary, priority])
+}

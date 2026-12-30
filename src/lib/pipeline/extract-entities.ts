@@ -1,8 +1,9 @@
 export const KNOWN_COMPANIES: Array<{ slug: string; name: string; aliases: string[] }> = [
-  { slug: "openai", name: "OpenAI", aliases: ["openai", "chatgpt", "sora", "codex"] },
+  { slug: "openai", name: "OpenAI", aliases: ["openai", "chatgpt", "sora", "codex", "sam altman"] },
   { slug: "google", name: "Google", aliases: ["google", "deepmind", "gemini", "alphabet", "vertex ai"] },
   { slug: "anthropic", name: "Anthropic", aliases: ["anthropic", "claude"] },
   { slug: "nvidia", name: "NVIDIA", aliases: ["nvidia", "cuda", "blackwell", "hopper", "geforce"] },
+  { slug: "groq", name: "Groq", aliases: ["groq", "lpu"] },
   { slug: "microsoft", name: "Microsoft", aliases: ["microsoft", "azure", "github copilot"] },
   { slug: "meta", name: "Meta", aliases: ["meta ai", "llama ", "pytorch", "facebook"] },
   { slug: "apple", name: "Apple", aliases: ["apple", "iphone", "apple intelligence", "apple silicon"] },

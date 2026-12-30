@@ -32,6 +32,7 @@ const COMPANIES = [
   { slug: "cloudflare", name: "Cloudflare", description: "Connectivity cloud providing edge compute, Workers AI, DNS, and internet security infrastructure.", website: "https://www.cloudflare.com", blogUrl: "https://blog.cloudflare.com/", githubOrg: "cloudflare", headquarters: "San Francisco, USA", foundedYear: 2009, category: "Edge & Security", logoColor: "#fb923c" },
   { slug: "hugging-face", name: "Hugging Face", description: "Open-source AI collaboration platform hosting models, datasets, Transformers, and Spaces.", website: "https://huggingface.co", blogUrl: "https://huggingface.co/blog", githubOrg: "huggingface", headquarters: "New York, USA", foundedYear: 2016, category: "Open-Source AI", logoColor: "#eab308" },
   { slug: "mistral", name: "Mistral AI", description: "European AI laboratory building open-weight and commercial frontier models.", website: "https://mistral.ai", blogUrl: "https://mistral.ai/news/", githubOrg: "mistralai", headquarters: "Paris, France", foundedYear: 2023, category: "AI Models", logoColor: "#ef4444" },
+  { slug: "groq", name: "Groq", description: "AI inference company building LPU accelerators for ultra-fast LLM serving.", website: "https://groq.com", blogUrl: "https://groq.com/blog/", githubOrg: "groq", headquarters: "Mountain View, USA", foundedYear: 2016, category: "AI Inference & Silicon", logoColor: "#f43f5e" },
 ];
 
 const SOURCES = [
@@ -52,6 +53,13 @@ const SOURCES = [
   { slug: "arstechnica-tech", name: "Ars Technica Technology Lab", type: "RSS", url: "https://feeds.arstechnica.com/arstechnica/technology-lab", categorySlug: "hardware", frequencyMinutes: 90, isOfficial: true },
   { slug: "theverge-rss", name: "The Verge Tech News", type: "RSS", url: "https://www.theverge.com/rss/index.xml", categorySlug: "emerging-technologies", frequencyMinutes: 90, isOfficial: true },
   { slug: "mit-tech-review", name: "MIT Technology Review", type: "RSS", url: "https://www.technologyreview.com/feed/", categorySlug: "science-and-research", frequencyMinutes: 180, isOfficial: true },
+  // Deep-coverage public news RSS feeds for core AI focus (zero-to-100% news, safety, rumors, deprecations)
+  { slug: "deep-openai-news", name: "OpenAI Deep Coverage", type: "RSS", url: "https://news.google.com/rss/search?q=OpenAI+OR+%22Sam+Altman%22+OR+ChatGPT&hl=en-US&gl=US&ceid=US:en", categorySlug: "artificial-intelligence", frequencyMinutes: 60, isOfficial: false },
+  { slug: "deep-claude-news", name: "Anthropic & Claude Deep Coverage", type: "RSS", url: "https://news.google.com/rss/search?q=Anthropic+OR+%22Claude+AI%22+OR+%22Claude+safety%22&hl=en-US&gl=US&ceid=US:en", categorySlug: "artificial-intelligence", frequencyMinutes: 60, isOfficial: false },
+  { slug: "deep-nvidia-news", name: "NVIDIA AI Deep Coverage", type: "RSS", url: "https://news.google.com/rss/search?q=NVIDIA+AI+OR+Blackwell+OR+CUDA+GPU&hl=en-US&gl=US&ceid=US:en", categorySlug: "hardware", frequencyMinutes: 60, isOfficial: false },
+  { slug: "deep-gemini-news", name: "Google Gemini Deep Coverage", type: "RSS", url: "https://news.google.com/rss/search?q=%22Google+Gemini%22+OR+%22Gemini+2%22+OR+DeepMind&hl=en-US&gl=US&ceid=US:en", categorySlug: "artificial-intelligence", frequencyMinutes: 60, isOfficial: false },
+  { slug: "deep-groq-news", name: "Groq AI Deep Coverage", type: "RSS", url: "https://news.google.com/rss/search?q=Groq+AI+OR+Groq+LPU+inference&hl=en-US&gl=US&ceid=US:en", categorySlug: "artificial-intelligence", frequencyMinutes: 90, isOfficial: false },
+  { slug: "deep-ai-safety", name: "AI Safety, AGI & Industry Signals", type: "RSS", url: "https://news.google.com/rss/search?q=%22AI+safety%22+OR+%22AI+doomsday%22+OR+%22AGI%22+OR+%22OpenAI+safety%22&hl=en-US&gl=US&ceid=US:en", categorySlug: "artificial-intelligence", frequencyMinutes: 90, isOfficial: false },
 ];
 
 async function main() {

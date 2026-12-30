@@ -261,6 +261,30 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {/* Core AI Focus Quick Bar */}
+      <section className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-mono uppercase tracking-wider tw-text-muted mr-1">
+          Quick Focus:
+        </span>
+        {[
+          { label: "OpenAI / Sam Altman", href: "/companies/openai", tone: "emerald" },
+          { label: "Claude / Safety", href: "/companies/anthropic", tone: "amber" },
+          { label: "NVIDIA", href: "/companies/nvidia", tone: "cyan" },
+          { label: "Google Gemini", href: "/companies/google", tone: "blue" },
+          { label: "Groq", href: "/companies/groq", tone: "rose" },
+          { label: "AI Safety & Doomsday", href: "/search?q=safety", tone: "violet" },
+        ].map((f) => (
+          <Link key={f.href} href={f.href}>
+            <Badge
+              tone={f.tone as "emerald" | "amber" | "cyan" | "blue" | "rose" | "violet"}
+              className="px-3 py-1 text-xs hover:brightness-125 transition cursor-pointer"
+            >
+              {f.label}
+            </Badge>
+          </Link>
+        ))}
+      </section>
+
       {/* 8 Global KPIs */}
       <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
         <StatCard label="Monitored Developments" value={formatNumber(stats?.totalDevelopments)} sublabel="Deduplicated verified records" icon={<Activity className="w-4 h-4" />} tone="blue" />

@@ -10,8 +10,10 @@ import {
   Bot,
   Brain,
   Building2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Code2,
   Compass,
   GitCompare,
@@ -36,6 +38,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/components/providers/AppProviders";
+import { TechBotAssistant } from "@/components/assistant/TechBotAssistant";
 
 interface NavItem {
   href: string;
@@ -44,50 +47,33 @@ interface NavItem {
   adminOnly?: boolean;
 }
 
-const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
-  {
-    title: "Command",
-    items: [
-      { href: "/", label: "Overview", icon: LayoutDashboard },
-      { href: "/search", label: "Global Search", icon: Search },
-    ],
-  },
-  {
-    title: "Intelligence",
-    items: [
-      { href: "/ai-centre", label: "AI Intelligence", icon: Brain },
-      { href: "/news", label: "Tech News", icon: Newspaper },
-      { href: "/products", label: "Product Tracker", icon: Package },
-      { href: "/developers", label: "Developer Hub", icon: Code2 },
-      { href: "/companies", label: "Companies", icon: Building2 },
-    ],
-  },
-  {
-    title: "Discovery",
-    items: [
-      { href: "/future-radar", label: "Future Radar", icon: Radar },
-      { href: "/knowledge-graph", label: "Relationship Map", icon: Network },
-      { href: "/evolution", label: "Evolution Tracker", icon: GitCompare },
-      { href: "/risk-radar", label: "Risk Radar", icon: ShieldAlert },
-      { href: "/opportunities", label: "Opportunities", icon: Lightbulb },
-    ],
-  },
-  {
-    title: "Workspace",
-    items: [
-      { href: "/research", label: "Research Engine", icon: Sparkles },
-      { href: "/agents", label: "Research Agents", icon: Bot },
-      { href: "/watchlists", label: "Watchlists & Saved", icon: Bookmark },
-      { href: "/notifications", label: "Alerts", icon: Bell },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      { href: "/settings", label: "Settings", icon: Settings },
-      { href: "/admin", label: "Admin Console", icon: ShieldCheck, adminOnly: true },
-    ],
-  },
+const CORE_NAV: NavItem[] = [
+  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/ai-centre", label: "AI Models", icon: Brain },
+  { href: "/news", label: "AI & Tech News", icon: Newspaper },
+  { href: "/research", label: "Research Engine", icon: Sparkles },
+  { href: "/notifications", label: "Alerts", icon: Bell },
+  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/admin", label: "Admin Console", icon: ShieldCheck, adminOnly: true },
+];
+
+const MORE_NAV: NavItem[] = [
+  { href: "/companies/openai", label: "OpenAI", icon: Building2 },
+  { href: "/companies/anthropic", label: "Claude / Anthropic", icon: Building2 },
+  { href: "/companies/nvidia", label: "NVIDIA", icon: Building2 },
+  { href: "/companies/google", label: "Google Gemini", icon: Building2 },
+  { href: "/companies/groq", label: "Groq", icon: Building2 },
+  { href: "/search", label: "Global Search", icon: Search },
+  { href: "/products", label: "Product Tracker", icon: Package },
+  { href: "/developers", label: "Developer Hub", icon: Code2 },
+  { href: "/companies", label: "All Companies", icon: Building2 },
+  { href: "/future-radar", label: "Future Radar", icon: Radar },
+  { href: "/knowledge-graph", label: "Relationship Map", icon: Network },
+  { href: "/evolution", label: "Evolution Tracker", icon: GitCompare },
+  { href: "/risk-radar", label: "Risk Radar", icon: ShieldAlert },
+  { href: "/opportunities", label: "Opportunities", icon: Lightbulb },
+  { href: "/agents", label: "Research Agents", icon: Bot },
+  { href: "/watchlists", label: "Watchlists & Saved", icon: Bookmark },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -96,6 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme, user, unreadCount, refreshAuth, toast } = useApp();
 
   const [collapsed, setCollapsed] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -151,53 +138,86 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </Link>
       </div>
 
-      {/* Nav links */}
-      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
-        {NAV_GROUPS.map((group) => {
-          const items = group.items.filter((it) => !it.adminOnly || user?.role === "ADMIN");
-          if (items.length === 0) return null;
-          return (
-            <div key={group.title}>
-              {!collapsed && (
-                <p className="px-2.5 mb-1.5 text-[10px] font-mono uppercase tracking-widest tw-text-muted">
-                  {group.title}
-                </p>
-              )}
-              <ul className="space-y-0.5">
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  const active =
-                    item.href === "/"
-                      ? pathname === "/"
-                      : pathname === item.href || pathname.startsWith(item.href + "/");
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        title={collapsed ? item.label : undefined}
-                        className={cn(
-                          "flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition relative",
-                          collapsed && "justify-center px-2",
-                          active
-                            ? "bg-blue-600/15 text-blue-400 border border-blue-500/25"
-                            : "tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary border border-transparent"
-                        )}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
-                        {!collapsed && item.href === "/notifications" && unreadCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-rose-500 text-white leading-none">
-                            {unreadCount > 99 ? "99+" : unreadCount}
-                          </span>
-                        )}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          );
-        })}
+      {/* Simplified Nav links */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-4">
+        <div>
+          {!collapsed && (
+            <p className="px-2.5 mb-1.5 text-[10px] font-mono uppercase tracking-widest tw-text-muted">
+              Core AI Focus
+            </p>
+          )}
+          <ul className="space-y-0.5">
+            {CORE_NAV.filter((it) => !it.adminOnly || user?.role === "ADMIN").map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.href === "/"
+                  ? pathname === "/"
+                  : pathname === item.href || pathname.startsWith(item.href + "/");
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    title={collapsed ? item.label : undefined}
+                    className={cn(
+                      "flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition relative",
+                      collapsed && "justify-center px-2",
+                      active
+                        ? "bg-blue-600/15 text-blue-400 border border-blue-500/25"
+                        : "tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary border border-transparent"
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                    {!collapsed && item.href === "/notifications" && unreadCount > 0 && (
+                      <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-rose-500 text-white leading-none">
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        <div>
+          <button
+            onClick={() => setShowMore((s) => !s)}
+            className={cn(
+              "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[10px] font-mono uppercase tracking-widest tw-text-muted hover:tw-text-primary transition cursor-pointer",
+              collapsed && "justify-center"
+            )}
+          >
+            {!collapsed && <span>All Modules ({MORE_NAV.length})</span>}
+            {showMore ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+          {showMore && (
+            <ul className="space-y-0.5 mt-1">
+              {MORE_NAV.map((item) => {
+                const Icon = item.icon;
+                const active = pathname === item.href || pathname.startsWith(item.href + "/");
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      className={cn(
+                        "flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-[12px] font-medium transition",
+                        collapsed && "justify-center px-2",
+                        active
+                          ? "bg-blue-600/15 text-blue-400 border border-blue-500/25"
+                          : "tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary border border-transparent"
+                      )}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </nav>
 
       {/* Collapse Toggle (desktop) */}
@@ -377,6 +397,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </footer>
       </div>
+      {/* Global Floating Voice AI Robot Assistant (visible on EVERY page) */}
+      <TechBotAssistant />
     </div>
   );
 }
