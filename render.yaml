@@ -9,7 +9,7 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install --include=dev && npx prisma generate --schema=prisma/schema.tidb.prisma && npx next build && cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public
+    buildCommand: npm install --include=dev && npx prisma generate --schema=prisma/schema.tidb.prisma && npx next build && cp -r .next/static .next/standalone/.next/static
     startCommand: npx prisma db push --schema=prisma/schema.tidb.prisma --skip-generate && npx tsx prisma/seed.ts && HOSTNAME=0.0.0.0 node .next/standalone/server.js
     healthCheckPath: /api/health
     envVars:

@@ -1,4 +1,8 @@
-// TECH WATCH Service Worker — PWA Installability & Mobile Web Push Notifications
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-static";
+
+const SW_SOURCE = `// TECH WATCH Service Worker — PWA Installability & Mobile Web Push Notifications
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -6,6 +10,11 @@ self.addEventListener("install", () => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+// Required fetch handler for Chromium PWA installability criteria
+self.addEventListener("fetch", () => {
+  // Pass through to network (live intelligence app)
 });
 
 self.addEventListener("push", (event) => {
@@ -28,16 +37,16 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  const options = {
-    body: payload.body,
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-192.png",
-    tag: payload.url || "tech-watch-alert",
-    renotify: true,
-    data: { url: payload.url || "/notifications" },
-  };
-
-  event.waitUntil(self.registration.showNotification(payload.title, options));
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      tag: payload.url || "tech-watch-alert",
+      renotify: true,
+      data: { url: payload.url || "/notifications" },
+    })
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {
@@ -58,3 +67,15 @@ self.addEventListener("notificationclick", (event) => {
     })
   );
 });
+`;
+
+export async function GET() {
+  return new NextResponse(SW_SOURCE, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Service-Worker-Allowed": "/",
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+    },
+  });
+}
