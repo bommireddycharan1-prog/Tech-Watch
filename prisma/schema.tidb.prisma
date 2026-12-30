@@ -375,12 +375,12 @@ model Technology {
 
 model EntityRelationship {
   id           String   @id @default(cuid())
-  sourceType   String
-  sourceId     String
+  sourceType   String   @db.VarChar(32)
+  sourceId     String   @db.VarChar(128)
   sourceLabel  String
-  relation     String
-  targetType   String
-  targetId     String
+  relation     String   @db.VarChar(48)
+  targetType   String   @db.VarChar(32)
+  targetId     String   @db.VarChar(128)
   targetLabel  String
   evidenceUrl  String?  @db.VarChar(512)
   evidenceNote String?  @db.Text
