@@ -186,7 +186,7 @@ export function AIKeysManager() {
             ? providers
             : [
                 { id: "openai", name: "OpenAI", defaultModel: "gpt-4o-mini", needsAccountId: false, placeholder: "sk-..." },
-                { id: "gemini", name: "Google Gemini", defaultModel: "gemini-2.0-flash", needsAccountId: false, placeholder: "AIza..." },
+                { id: "gemini", name: "Google Gemini", defaultModel: "gemini-2.5-flash", needsAccountId: false, placeholder: "AIza..." },
                 { id: "nvidia", name: "NVIDIA NIM", defaultModel: "meta/llama-3.3-70b-instruct", needsAccountId: false, placeholder: "nvapi-..." },
                 { id: "cloudflare", name: "Cloudflare Workers AI", defaultModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", needsAccountId: true, placeholder: "Token..." },
                 { id: "groq", name: "Groq", defaultModel: "llama-3.3-70b-versatile", needsAccountId: false, placeholder: "gsk_..." },

@@ -461,20 +461,48 @@ export function TechBotAssistant() {
   const processSpeechRef = useRef(processSpeech);
   processSpeechRef.current = processSpeech;
 
-  const activateAssistant = () => {
+  const requestMicPermission = useCallback(async (): Promise<boolean> => {
+    if (typeof window === "undefined") return false;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return true; // Fall through to SpeechRecognition
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      return true;
+    } catch {
+      setPaused(true);
+      pausedRef.current = true;
+      setExpression("warning");
+      setStatusText("Tap lock icon → Mic → Allow");
+      toast({
+        type: "warning",
+        title: "Microphone permission needed",
+        message: "Tap the lock/tune icon in your browser address bar, set Microphone to Allow, then tap Mic.",
+      });
+      return false;
+    }
+  }, [toast]);
+
+  const activateAssistant = async () => {
     unlockMobileSpeech();
     setActive(true);
     setPaused(false);
     activeRef.current = true;
     pausedRef.current = false;
     setExpression("happy");
-    setStatusText("Listening…");
-    startListening();
+    setStatusText("Allow mic to start…");
+    const ok = await requestMicPermission();
+    if (ok && activeRef.current && !pausedRef.current) {
+      startListening();
+    }
   };
 
-  const togglePause = () => {
+  const togglePause = async () => {
     if (paused) {
       unlockMobileSpeech();
+      const ok = await requestMicPermission();
+      if (!ok) return;
       setPaused(false);
       pausedRef.current = false;
       startListening();
@@ -488,14 +516,16 @@ export function TechBotAssistant() {
     }
   };
 
-  const manualMicTap = () => {
+  const manualMicTap = async () => {
     unlockMobileSpeech();
-    setPaused(false);
-    pausedRef.current = false;
-    busyRef.current = false;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    const ok = await requestMicPermission();
+    if (!ok) return;
+    setPaused(false);
+    pausedRef.current = false;
+    busyRef.current = false;
     startListening();
   };
 

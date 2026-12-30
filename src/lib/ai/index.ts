@@ -49,7 +49,7 @@ export function getActiveAIProvider(): AIProvider | null {
     if (!key) return null;
     return new GeminiProvider({
       apiKey: key,
-      model: env.AI_MODEL || "gemini-2.0-flash",
+      model: env.AI_MODEL || "gemini-2.5-flash",
     });
   }
 

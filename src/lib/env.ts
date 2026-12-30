@@ -71,7 +71,7 @@ export function getAIStatusInfo() {
   } else if (provider === "gemini" && hasGemini) {
     activeProvider = "gemini";
     configured = true;
-    model = env.AI_MODEL || "gemini-2.0-flash";
+    model = env.AI_MODEL || "gemini-2.5-flash";
   } else if (provider === "none") {
     if (env.OPENAI_API_KEY) {
       activeProvider = "openai";
@@ -84,7 +84,7 @@ export function getAIStatusInfo() {
     } else if (env.GEMINI_API_KEY) {
       activeProvider = "gemini";
       configured = true;
-      model = env.AI_MODEL || "gemini-2.0-flash";
+      model = env.AI_MODEL || "gemini-2.5-flash";
     }
   }
 

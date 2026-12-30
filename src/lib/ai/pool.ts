@@ -18,7 +18,7 @@ export const SUPPORTED_PROVIDERS = [
   {
     id: "gemini",
     name: "Google Gemini",
-    defaultModel: "gemini-2.0-flash",
+    defaultModel: "gemini-2.5-flash",
     defaultBaseUrl: null,
     needsAccountId: false,
     placeholder: "AIza...",
@@ -113,7 +113,7 @@ export async function getOrderedKeyCandidates(): Promise<ResolvedKeyCandidate[]>
       provider: "gemini",
       label: "ENV Gemini",
       apiKey: env.GEMINI_API_KEY,
-      model: env.AI_MODEL || "gemini-2.0-flash",
+      model: env.AI_MODEL || "gemini-2.5-flash",
     });
   }
   if (env.OPENAI_API_KEY) {

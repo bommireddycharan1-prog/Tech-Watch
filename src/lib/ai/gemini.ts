@@ -14,7 +14,7 @@ export class GeminiProvider implements AIProvider {
 
   constructor(options: { apiKey: string; model?: string }) {
     this.apiKey = options.apiKey;
-    this.model = options.model || "gemini-2.0-flash";
+    this.model = options.model || "gemini-2.5-flash";
   }
 
   private async call(prompt: string): Promise<string> {
