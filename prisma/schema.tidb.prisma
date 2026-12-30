@@ -1,0 +1,675 @@
+// Production TiDB Cloud (MySQL-compatible) Schema for TECH WATCH
+// Usage:
+//   npx prisma generate --schema=prisma/schema.tidb.prisma
+//   npx prisma db push --schema=prisma/schema.tidb.prisma
+// Connection string format (TiDB Cloud Starter requires TLS):
+//   mysql://<user>:<password>@<host>:4000/<db>?sslaccept=strict
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// AUTHENTICATION & USERS
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String
+  role          String    @default("USER")
+  avatarUrl     String?   @db.Text
+  isActive      Boolean   @default(true)
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  emailOtps           EmailOtp[]
+  preferences         UserPreference?
+  bookmarks           Bookmark[]
+  readingHistory      ReadingHistory[]
+  watchlist           WatchlistItem[]
+  notifications       Notification[]
+  researchTasks       ResearchTask[]
+  researchSessions    ResearchSession[]
+  searchHistory       SearchHistory[]
+  auditLogs           AuditLog[]
+
+  @@index([role])
+}
+
+model EmailOtp {
+  id          String    @id @default(cuid())
+  userId      String
+  email       String
+  purpose     String
+  codeHash    String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose, expiresAt])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  userAgent String?  @db.Text
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model UserPreference {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  theme                String   @default("dark")
+  emailNotifications   Boolean  @default(false)
+  inAppNotifications   Boolean  @default(true)
+  briefingFrequency    String   @default("daily")
+  notifyNewModels      Boolean  @default(true)
+  notifyProductLaunch  Boolean  @default(true)
+  notifySecurityAlerts Boolean  @default(true)
+  notifyPriceChanges   Boolean  @default(true)
+  notifyResearchTasks  Boolean  @default(true)
+  defaultCategories    String   @default("[]") @db.Text
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// TAXONOMY & DATA SOURCES
+// ============================================================================
+
+model Category {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?  @db.Text
+  icon        String?
+  color       String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  articles Article[]
+  sources  Source[]
+}
+
+model Source {
+  id               String    @id @default(cuid())
+  slug             String    @unique
+  name             String
+  type             String
+  url              String    @db.VarChar(512)
+  categoryId       String?
+  enabled          Boolean   @default(true)
+  frequencyMinutes Int       @default(60)
+  rateLimitNote    String?   @db.Text
+  requiresAuth     Boolean   @default(false)
+  authEnvVar       String?
+  isOfficial       Boolean   @default(true)
+  lastSuccessAt    DateTime?
+  lastRunAt        DateTime?
+  lastError        String?   @db.Text
+  itemsCollected   Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  category Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  runs     SourceRun[]
+  articles Article[]
+
+  @@index([enabled, type])
+  @@index([categoryId])
+}
+
+model SourceRun {
+  id             String    @id @default(cuid())
+  sourceId       String
+  status         String
+  itemsFetched   Int       @default(0)
+  itemsCreated   Int       @default(0)
+  itemsUpdated   Int       @default(0)
+  itemsDuplicate Int       @default(0)
+  durationMs     Int?
+  errorMessage   String?   @db.Text
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+
+  source Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId, startedAt])
+  @@index([status])
+}
+
+// ============================================================================
+// CORE INTELLIGENCE CONTENT
+// ============================================================================
+
+model Article {
+  id              String   @id @default(cuid())
+  canonicalUrl    String   @unique @db.VarChar(512)
+  contentHash     String
+  title           String   @db.VarChar(512)
+  summary         String   @db.Text
+  content         String?  @db.LongText
+  author          String?
+  imageUrl        String?  @db.Text
+  categoryId      String?
+  sourceId        String?
+  sourceName      String
+  companyId       String?
+  importance      String   @default("MEDIUM")
+  importanceScore Int      @default(50)
+  tags            String   @default("[]") @db.Text
+  entitiesJson    String   @default("[]") @db.Text
+  aiStatus        String   @default("PENDING")
+  isDuplicateOf   String?
+  isDemo          Boolean  @default(false)
+  publishedAt     DateTime
+  collectedAt     DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  source         Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  company        Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  analyses       AIAnalysis[]
+  readingHistory ReadingHistory[]
+
+  @@index([publishedAt])
+  @@index([categoryId, publishedAt])
+  @@index([importanceScore])
+  @@index([contentHash])
+  @@index([companyId])
+  @@index([sourceId])
+}
+
+model Company {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  description  String   @db.Text
+  website      String?  @db.VarChar(512)
+  blogUrl      String?  @db.VarChar(512)
+  githubOrg    String?
+  headquarters String?
+  foundedYear  Int?
+  category     String   @default("AI & Cloud")
+  logoColor    String   @default("#3b82f6")
+  isTracked    Boolean  @default(true)
+  isDemo       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  articles Article[]
+  models   AIModel[]
+  products Product[]
+
+  @@index([isTracked])
+}
+
+model AIModel {
+  id              String    @id @default(cuid())
+  externalId      String    @unique @db.VarChar(255)
+  slug            String    @unique @db.VarChar(255)
+  name            String    @db.VarChar(255)
+  provider        String
+  companyId       String?
+  category        String
+  version         String?
+  description     String?   @db.Text
+  contextWindow   Int?
+  inputPricePerM  Float?
+  outputPricePerM Float?
+  hasFreeTier     Boolean   @default(false)
+  apiAvailable    Boolean   @default(true)
+  isOpenSource    Boolean   @default(false)
+  isDeprecated    Boolean   @default(false)
+  license         String?
+  modalities      String    @default("[\"text\"]") @db.Text
+  capabilities    String    @default("[]") @db.Text
+  benchmarksJson  String    @default("[]") @db.Text
+  pricingVerified Boolean   @default(false)
+  docsUrl         String?   @db.VarChar(512)
+  announcementUrl String?   @db.VarChar(512)
+  sourceName      String    @default("OpenRouter Public Catalog")
+  releasedAt      DateTime?
+  lastSeenAt      DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([provider])
+  @@index([category])
+  @@index([hasFreeTier])
+  @@index([isOpenSource])
+  @@index([releasedAt])
+}
+
+model Product {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String   @db.VarChar(255)
+  description     String   @db.Text
+  companyName     String
+  companyId       String?
+  category        String
+  officialUrl     String   @db.VarChar(512)
+  announcementUrl String?  @db.VarChar(512)
+  pricingInfo     String?  @db.Text
+  pricingModel    String   @default("UNKNOWN")
+  featuresJson    String   @default("[]") @db.Text
+  targetAudience  String?  @db.Text
+  sourceName      String
+  launchedAt      DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([category, launchedAt])
+  @@index([pricingModel])
+  @@index([companyId])
+}
+
+model Repository {
+  id              String    @id @default(cuid())
+  externalId      String    @unique
+  fullName        String    @unique @db.VarChar(255)
+  name            String
+  owner           String
+  description     String?   @db.Text
+  language        String?
+  stars           Int       @default(0)
+  prevStars       Int       @default(0)
+  forks           Int       @default(0)
+  openIssues      Int       @default(0)
+  license         String?
+  latestRelease   String?
+  releaseUrl      String?   @db.VarChar(512)
+  topicsJson      String    @default("[]") @db.Text
+  url             String    @db.VarChar(512)
+  isTrending      Boolean   @default(false)
+  growthScore     Float     @default(0)
+  repoCreatedAt   DateTime?
+  repoUpdatedAt   DateTime
+  lastCollectedAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([language])
+  @@index([stars])
+  @@index([isTrending, growthScore])
+  @@index([repoUpdatedAt])
+}
+
+model ResearchPaper {
+  id          String   @id @default(cuid())
+  externalId  String   @unique
+  title       String   @db.VarChar(512)
+  summary     String   @db.LongText
+  authorsJson String   @default("[]") @db.Text
+  categories  String   @default("[]") @db.Text
+  primaryCat  String?
+  url         String   @db.VarChar(512)
+  pdfUrl      String?  @db.VarChar(512)
+  sourceName  String   @default("arXiv")
+  publishedAt DateTime
+  collectedAt DateTime @default(now())
+
+  @@index([primaryCat, publishedAt])
+  @@index([publishedAt])
+}
+
+model Technology {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  category    String
+  description String?  @db.Text
+  mentions    Int      @default(1)
+  trendScore  Float    @default(0)
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@index([trendScore])
+}
+
+// ============================================================================
+// INTELLIGENCE ENGINES
+// ============================================================================
+
+model EntityRelationship {
+  id           String   @id @default(cuid())
+  sourceType   String
+  sourceId     String
+  sourceLabel  String
+  relation     String
+  targetType   String
+  targetId     String
+  targetLabel  String
+  evidenceUrl  String?  @db.VarChar(512)
+  evidenceNote String?  @db.Text
+  confidence   Float    @default(0.8)
+  createdAt    DateTime @default(now())
+
+  @@unique([sourceType, sourceId, relation, targetType, targetId])
+  @@index([sourceType, sourceId])
+  @@index([targetType, targetId])
+}
+
+model HistoricalChange {
+  id            String   @id @default(cuid())
+  entityType    String
+  entityId      String
+  entityName    String
+  field         String
+  previousValue String?  @db.Text
+  newValue      String?  @db.Text
+  changeType    String
+  impact        String   @default("MEDIUM")
+  sourceUrl     String?  @db.VarChar(512)
+  verified      Boolean  @default(true)
+  changeHash    String   @unique
+  detectedAt    DateTime @default(now())
+
+  @@index([entityType, detectedAt])
+  @@index([changeType, detectedAt])
+  @@index([impact])
+}
+
+model TrendObservation {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  category        String
+  description     String   @db.Text
+  firstDetectedAt DateTime @default(now())
+  lastObservedAt  DateTime @default(now())
+  signalCount     Int      @default(1)
+  sourceDiversity Int      @default(1)
+  recencyScore    Float    @default(0)
+  growthScore     Float    @default(0)
+  trendScore      Float    @default(0)
+  confidence      String   @default("MEDIUM")
+  potentialImpact String   @default("MEDIUM")
+  evidenceJson    String   @default("[]") @db.LongText
+  relatedTechJson String   @default("[]") @db.Text
+  scoreBreakdown  String   @default("{}") @db.Text
+  updatedAt       DateTime @updatedAt
+
+  @@index([trendScore])
+  @@index([category])
+}
+
+model RiskAlert {
+  id               String   @id @default(cuid())
+  externalId       String   @unique
+  title            String   @db.VarChar(512)
+  description      String   @db.LongText
+  riskCategory     String
+  severity         String   @default("MEDIUM")
+  cvssScore        Float?
+  affectedProducts String   @default("[]") @db.Text
+  advisoryUrl      String?  @db.VarChar(512)
+  sourceName       String
+  mitigation       String?  @db.Text
+  publishedAt      DateTime
+  collectedAt      DateTime @default(now())
+
+  @@index([severity, publishedAt])
+  @@index([riskCategory, publishedAt])
+}
+
+model Opportunity {
+  id                   String   @id @default(cuid())
+  slug                 String   @unique
+  title                String   @db.VarChar(255)
+  problemIdentified    String   @db.Text
+  relevantTechnology   String
+  potentialUsers       String   @db.Text
+  supportingEvidence   String   @default("[]") @db.LongText
+  existingAlternatives String?  @db.Text
+  limitations          String?  @db.Text
+  suggestedSteps       String   @default("[]") @db.Text
+  generationMethod     String   @default("HYPOTHESIS_SIGNAL")
+  confidence           String   @default("MEDIUM")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model AIAnalysis {
+  id             String   @id @default(cuid())
+  articleId      String
+  method         String
+  provider       String
+  model          String?
+  summary        String   @db.Text
+  keyPointsJson  String   @default("[]") @db.Text
+  whatChanged    String?  @db.Text
+  whyItMatters   String?  @db.Text
+  whoIsAffected  String?  @db.Text
+  whatsNext      String?  @db.Text
+  glossaryJson   String   @default("[]") @db.Text
+  opportunities  String?  @db.Text
+  implications   String?  @db.Text
+  confidenceNote String?  @db.Text
+  createdAt      DateTime @default(now())
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, createdAt])
+}
+
+model DailyBriefing {
+  id               String   @id @default(cuid())
+  briefingDate     String   @unique
+  title            String
+  executiveSummary String   @db.Text
+  highlightsJson   String   @default("[]") @db.LongText
+  generationMethod String   @default("DETERMINISTIC")
+  itemCount        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ============================================================================
+// RESEARCH ENGINE & AUTONOMOUS AGENTS
+// ============================================================================
+
+model ResearchSession {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String   @db.VarChar(255)
+  isSaved   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ResearchMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ResearchMessage {
+  id            String   @id @default(cuid())
+  sessionId     String
+  role          String
+  content       String   @db.LongText
+  citationsJson String   @default("[]") @db.LongText
+  method        String?
+  createdAt     DateTime @default(now())
+
+  session ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
+
+model ResearchTask {
+  id               String    @id @default(cuid())
+  userId           String
+  title            String    @db.VarChar(255)
+  objective        String    @db.Text
+  categoriesJson   String    @default("[]") @db.Text
+  sourcesJson      String    @default("[]") @db.Text
+  keywordsJson     String    @default("[]") @db.Text
+  frequencyMinutes Int       @default(1440)
+  notifyOnMatch    Boolean   @default(true)
+  status           String    @default("ACTIVE")
+  lastRunAt        DateTime?
+  lastResultCount  Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions ResearchExecution[]
+
+  @@index([userId, status])
+}
+
+model ResearchExecution {
+  id           String    @id @default(cuid())
+  taskId       String
+  status       String
+  matchesCount Int       @default(0)
+  summary      String    @db.Text
+  findingsJson String    @default("[]") @db.LongText
+  errorMessage String?   @db.Text
+  durationMs   Int?
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+
+  task ResearchTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, startedAt])
+}
+
+// ============================================================================
+// PERSONALISATION, NOTIFICATIONS & LOGGING
+// ============================================================================
+
+model WatchlistItem {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String
+  entityId   String
+  label      String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, entityType, entityId])
+  @@index([userId])
+}
+
+model Bookmark {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String
+  entityId   String
+  title      String   @db.VarChar(512)
+  url        String?  @db.VarChar(512)
+  sourceName String?
+  notes      String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, entityType, entityId])
+  @@index([userId, createdAt])
+}
+
+model ReadingHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  articleId String
+  readAt    DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@index([userId, readAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String   @db.VarChar(255)
+  message   String   @db.Text
+  linkUrl   String?  @db.VarChar(512)
+  severity  String   @default("INFO")
+  dedupeKey String   @unique @db.VarChar(255)
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model SearchHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  query       String
+  category    String?
+  resultCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String
+  resourceId String?
+  details    String?  @db.Text
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([action])
+}

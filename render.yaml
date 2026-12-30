@@ -1,12 +1,7 @@
-# Render Blueprint for TECH WATCH (Web Service + PostgreSQL Database)
-# Deploy: Connect GitHub repo https://github.com/bommireddycharan1-prog/Tech-Watch on Render
-#         and select "New +" -> "Blueprint" to auto-provision both services.
-
-databases:
-  - name: tech-watch-db
-    databaseName: techwatch
-    user: techwatch
-    plan: free
+# Render Blueprint for TECH WATCH (Web Service + External TiDB Cloud Starter)
+# Deploy: Connect GitHub repo https://github.com/bommireddycharan1-prog/Tech-Watch on Render.
+# Set DATABASE_URL in Render Environment to your TiDB Cloud MySQL connection string:
+#   mysql://<USER>:<PASSWORD>@<HOST>:4000/test?sslaccept=strict
 
 services:
   - type: web
@@ -14,16 +9,14 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install --include=dev && npx prisma generate --schema=prisma/schema.postgresql.prisma && npx next build && cp -r .next/static .next/standalone/.next/static
-    startCommand: npx prisma db push --schema=prisma/schema.postgresql.prisma --skip-generate && npx tsx prisma/seed.ts && HOSTNAME=0.0.0.0 node .next/standalone/server.js
+    buildCommand: npm install --include=dev && npx prisma generate --schema=prisma/schema.tidb.prisma && npx next build && cp -r .next/static .next/standalone/.next/static
+    startCommand: npx prisma db push --schema=prisma/schema.tidb.prisma --skip-generate && npx tsx prisma/seed.ts && HOSTNAME=0.0.0.0 node .next/standalone/server.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: tech-watch-db
-          property: connectionString
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: CRON_SECRET
