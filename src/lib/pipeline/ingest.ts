@@ -7,6 +7,7 @@ import { canonicalizeUrl, computeContentHash, isNearDuplicate } from "./normaliz
 import { computeImportance, inferCategorySlug } from "./categorize";
 import { extractEntities, matchCompanySlug } from "./extract-entities";
 import { detectModelChanges, detectRepoChanges } from "./change-detect";
+import { sendPushToUser } from "../push";
 import {
   generateDailyBriefing,
   rebuildKnowledgeGraph,
@@ -57,6 +58,11 @@ async function notifyUsersOfEvent(params: {
           dedupeKey: `${user.id}:${params.dedupeKey}`,
         },
       });
+      await sendPushToUser(user.id, {
+        title: params.title,
+        body: params.message,
+        url: params.linkUrl || "/notifications",
+      }).catch(() => {});
     } catch {
       // Ignore duplicate notification race
     }
