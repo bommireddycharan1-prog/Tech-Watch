@@ -51,13 +51,6 @@ const ROAM_SPOTS = [
   { bottom: 24, right: 210 },
 ];
 
-const LANG_OPTIONS = [
-  { code: "en-US", label: "EN" },
-  { code: "te-IN", label: "TE" },
-  { code: "hi-IN", label: "HI" },
-  { code: "ta-IN", label: "TA" },
-];
-
 function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; size?: number }) {
   const eyeColor =
     expression === "listening"
@@ -152,12 +145,11 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
 }
 
 /**
- * Mobile-hardened, voice-first AI Assistant — NO chat box!
- * Fixes Android Chrome / iOS Safari stalls:
- * - Explicit locale (`lang`) instead of empty string (prevents silent mobile stall)
- * - Unlocks speechSynthesis on the initial tap gesture
- * - Shows live interim transcript immediately in the top control bar
- * - Debounced final commit & safe non-blocking restart on `no-speech`
+ * Pure voice-first AI Assistant — NO chat box, NO manual language switcher!
+ * - Minimal top bar with ONLY status dot + Mic + Pause/Resume + Mute + Stop.
+ * - Floating dark/light-aware on-screen subtitle overlay that fades out automatically.
+ * - True barge-in interruption: tap Mic/robot or start speaking to cut off current speech instantly.
+ * - Immediate navigation inside TECH WATCH + TinyFish / live web search grounding.
  */
 export function TechBotAssistant() {
   const router = useRouter();
@@ -167,19 +159,19 @@ export function TechBotAssistant() {
   const [active, setActive] = useState(false);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [lang, setLang] = useState("en-US");
   const [expression, setExpression] = useState<RobotExpression>("idle");
-  const [statusText, setStatusText] = useState("Listening…");
+  const [caption, setCaption] = useState<{ role: "user" | "assistant" | "system"; text: string } | null>(null);
   const [spotIndex, setSpotIndex] = useState(0);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
 
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
   const mutedRef = useRef(false);
   const busyRef = useRef(false);
-  const langRef = useRef("en-US");
+  const speakingRef = useRef(false);
   const lastTranscriptRef = useRef("");
   const historyRef = useRef<HistoryTurn[]>([]);
   const pathnameRef = useRef(pathname);
@@ -187,9 +179,21 @@ export function TechBotAssistant() {
   activeRef.current = active;
   pausedRef.current = paused;
   mutedRef.current = muted;
-  langRef.current = lang;
   historyRef.current = history;
   pathnameRef.current = pathname;
+
+  const showSubtitle = useCallback(
+    (role: "user" | "assistant" | "system", text: string, autoHideMs = 4500) => {
+      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
+      setCaption({ role, text });
+      if (autoHideMs > 0) {
+        captionTimerRef.current = setTimeout(() => {
+          setCaption(null);
+        }, autoHideMs);
+      }
+    },
+    []
+  );
 
   const clearRestartTimer = useCallback(() => {
     if (restartTimerRef.current) {
@@ -198,8 +202,16 @@ export function TechBotAssistant() {
     }
   }, []);
 
+  const cancelSpeech = useCallback(() => {
+    speakingRef.current = false;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
   const stopAllAudioAndMic = useCallback(() => {
     clearRestartTimer();
+    cancelSpeech();
     try {
       recRef.current?.abort?.();
     } catch {
@@ -211,10 +223,7 @@ export function TechBotAssistant() {
       // ignore
     }
     recRef.current = null;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-  }, [clearRestartTimer]);
+  }, [clearRestartTimer, cancelSpeech]);
 
   const walkToNextSpot = useCallback(() => {
     setSpotIndex((prev) => (prev + 1) % ROAM_SPOTS.length);
@@ -243,13 +252,8 @@ export function TechBotAssistant() {
         .webkitSpeechRecognition;
 
     if (!SR) {
-      setStatusText("Use Chrome/Edge for voice");
       setExpression("warning");
-      toast({
-        type: "warning",
-        title: "Voice not supported in this browser",
-        message: "Open TECH WATCH in Chrome (Android) or Safari (iOS).",
-      });
+      showSubtitle("system", "Use Chrome or Safari for voice conversation.", 6000);
       return;
     }
 
@@ -262,7 +266,7 @@ export function TechBotAssistant() {
     const rec = new SR();
     rec.continuous = false;
     rec.interimResults = true;
-    rec.lang = langRef.current || "en-US";
+    rec.lang = navigator.language || "en-US";
     lastTranscriptRef.current = "";
 
     let handled = false;
@@ -270,6 +274,8 @@ export function TechBotAssistant() {
       if (handled || !text.trim()) return;
       handled = true;
       lastTranscriptRef.current = "";
+      // Instant barge-in: cut off any ongoing speech immediately!
+      if (speakingRef.current) cancelSpeech();
       processSpeechRef.current(text.trim());
     };
 
@@ -285,8 +291,13 @@ export function TechBotAssistant() {
 
       const preview = (finalStr || interim).trim();
       if (preview) {
+        // Immediate barge-in when user starts speaking over the robot
+        if (speakingRef.current && preview.length >= 2) {
+          cancelSpeech();
+          busyRef.current = false;
+        }
         lastTranscriptRef.current = preview;
-        setStatusText(`“${preview.length > 44 ? preview.slice(0, 42) + "…" : preview}”`);
+        showSubtitle("user", preview, 0);
       }
 
       if (finalStr.trim()) {
@@ -300,82 +311,88 @@ export function TechBotAssistant() {
         setPaused(true);
         pausedRef.current = true;
         setExpression("warning");
-        setStatusText("Mic blocked — allow mic permission");
+        showSubtitle("system", "Tap lock icon → Microphone → Allow, then tap Mic.", 7000);
         return;
       }
-      if (errCode === "no-speech") {
+      if (errCode === "no-speech" && activeRef.current && !pausedRef.current) {
         setExpression("idle");
-        setStatusText("No speech heard — tap Mic");
-        return;
-      }
-      if (errCode === "network") {
-        setExpression("warning");
-        setStatusText("Voice network issue — tap Mic");
         return;
       }
       if (activeRef.current && !pausedRef.current && !busyRef.current) {
         setExpression("idle");
-        setStatusText("Tap Mic to speak");
       }
     };
 
     rec.onend = () => {
-      // Mobile Chrome sometimes ends without marking isFinal=true; commit captured text!
       if (!handled && lastTranscriptRef.current.trim() && activeRef.current && !pausedRef.current) {
         commitTranscript(lastTranscriptRef.current);
         return;
       }
       if (activeRef.current && !pausedRef.current && !busyRef.current) {
         setExpression("idle");
-        setStatusText("Tap Mic to speak");
       }
     };
 
     recRef.current = rec;
     setExpression("listening");
-    setStatusText(`Listening (${langRef.current.slice(0, 2).toUpperCase()})…`);
     try {
       rec.start();
     } catch {
       setExpression("idle");
-      setStatusText("Tap Mic to speak");
     }
-  }, [clearRestartTimer, toast]);
+  }, [cancelSpeech, clearRestartTimer, showSubtitle]);
 
-  const speakNatural = useCallback((text: string, onDone: () => void) => {
-    if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setStatusText(text.length > 68 ? text.slice(0, 66) + "…" : text);
-      setTimeout(onDone, 1200);
-      return;
-    }
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = langRef.current || "en-US";
-      utter.rate = 1.02;
-      utter.pitch = 1.02;
+  const speakNatural = useCallback(
+    (text: string, onDone: () => void) => {
+      showSubtitle("assistant", text, 0);
 
-      let finished = false;
-      const doneOnce = () => {
-        if (finished) return;
-        finished = true;
+      if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        speakingRef.current = false;
+        showSubtitle("assistant", text, 4500);
+        setTimeout(onDone, 1200);
+        return;
+      }
+
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 1.03;
+        utter.pitch = 1.02;
+
+        let finished = false;
+        const doneOnce = () => {
+          if (finished) return;
+          finished = true;
+          speakingRef.current = false;
+          // Auto-fade subtitle smoothly after speaking completes
+          showSubtitle("assistant", text, 3200);
+          onDone();
+        };
+
+        utter.onstart = () => {
+          speakingRef.current = true;
+          setExpression("talking");
+          // Enable real barge-in listening while talking on supported browsers
+          restartTimerRef.current = setTimeout(() => {
+            if (activeRef.current && !pausedRef.current && speakingRef.current) {
+              busyRef.current = false;
+              startListening();
+            }
+          }, 450);
+        };
+        utter.onend = doneOnce;
+        utter.onerror = doneOnce;
+        window.speechSynthesis.speak(utter);
+
+        // Mobile safety timeout if browser drops `onend`
+        setTimeout(doneOnce, Math.min(18_000, Math.max(4_000, text.length * 80)));
+      } catch {
+        speakingRef.current = false;
         onDone();
-      };
-
-      utter.onstart = () => {
-        setExpression("talking");
-        setStatusText(text.length > 68 ? text.slice(0, 66) + "…" : text);
-      };
-      utter.onend = doneOnce;
-      utter.onerror = doneOnce;
-      window.speechSynthesis.speak(utter);
-
-      // Mobile safety timer: if browser swallows `onend`, release busy state so mic works again
-      setTimeout(doneOnce, Math.min(18_000, Math.max(4_000, text.length * 85)));
-    } catch {
-      onDone();
-    }
-  }, []);
+      }
+    },
+    [showSubtitle, startListening]
+  );
 
   const executeInAppAction = useCallback(
     (action?: { type?: string; target?: string }) => {
@@ -405,6 +422,7 @@ export function TechBotAssistant() {
       if (busyRef.current) return;
       busyRef.current = true;
       clearRestartTimer();
+      cancelSpeech();
       try {
         recRef.current?.stop();
       } catch {
@@ -412,7 +430,7 @@ export function TechBotAssistant() {
       }
 
       setExpression("thinking");
-      setStatusText(`Thinking: “${transcript.length > 34 ? transcript.slice(0, 32) + "…" : transcript}”`);
+      showSubtitle("user", transcript, 0);
 
       try {
         const res = await fetch("/api/assistant", {
@@ -443,19 +461,18 @@ export function TechBotAssistant() {
         speakNatural(reply, () => {
           busyRef.current = false;
           if (activeRef.current && !pausedRef.current) {
-            restartTimerRef.current = setTimeout(() => startListening(), 500);
+            restartTimerRef.current = setTimeout(() => startListening(), 450);
           } else {
             setExpression("idle");
-            setStatusText(pausedRef.current ? "Paused" : "Stopped");
           }
         });
       } catch {
         busyRef.current = false;
         setExpression("warning");
-        setStatusText("Network error — tap Mic");
+        showSubtitle("system", "Connection issue — tap Mic to try again.", 4000);
       }
     },
-    [clearRestartTimer, executeInAppAction, speakNatural, startListening]
+    [cancelSpeech, clearRestartTimer, executeInAppAction, showSubtitle, speakNatural, startListening]
   );
 
   const processSpeechRef = useRef(processSpeech);
@@ -463,9 +480,7 @@ export function TechBotAssistant() {
 
   const requestMicPermission = useCallback(async (): Promise<boolean> => {
     if (typeof window === "undefined") return false;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return true; // Fall through to SpeechRecognition
-    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
@@ -474,15 +489,15 @@ export function TechBotAssistant() {
       setPaused(true);
       pausedRef.current = true;
       setExpression("warning");
-      setStatusText("Tap lock icon → Mic → Allow");
+      showSubtitle("system", "Tap lock icon → Microphone → Allow, then tap Mic.", 7000);
       toast({
         type: "warning",
         title: "Microphone permission needed",
-        message: "Tap the lock/tune icon in your browser address bar, set Microphone to Allow, then tap Mic.",
+        message: "Set Microphone to Allow in your browser settings, then tap Mic.",
       });
       return false;
     }
-  }, [toast]);
+  }, [showSubtitle, toast]);
 
   const activateAssistant = async () => {
     unlockMobileSpeech();
@@ -491,11 +506,21 @@ export function TechBotAssistant() {
     activeRef.current = true;
     pausedRef.current = false;
     setExpression("happy");
-    setStatusText("Allow mic to start…");
     const ok = await requestMicPermission();
     if (ok && activeRef.current && !pausedRef.current) {
       startListening();
     }
+  };
+
+  const interruptAndListen = async () => {
+    unlockMobileSpeech();
+    cancelSpeech();
+    busyRef.current = false;
+    const ok = await requestMicPermission();
+    if (!ok) return;
+    setPaused(false);
+    pausedRef.current = false;
+    startListening();
   };
 
   const togglePause = async () => {
@@ -512,31 +537,7 @@ export function TechBotAssistant() {
       busyRef.current = false;
       stopAllAudioAndMic();
       setExpression("idle");
-      setStatusText("Paused");
-    }
-  };
-
-  const manualMicTap = async () => {
-    unlockMobileSpeech();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    const ok = await requestMicPermission();
-    if (!ok) return;
-    setPaused(false);
-    pausedRef.current = false;
-    busyRef.current = false;
-    startListening();
-  };
-
-  const cycleLang = () => {
-    const idx = LANG_OPTIONS.findIndex((o) => o.code === lang);
-    const next = LANG_OPTIONS[(idx + 1) % LANG_OPTIONS.length];
-    setLang(next.code);
-    langRef.current = next.code;
-    setStatusText(`Language: ${next.label}`);
-    if (activeRef.current && !pausedRef.current && !busyRef.current) {
-      restartTimerRef.current = setTimeout(() => startListening(), 250);
+      showSubtitle("system", "Paused", 2000);
     }
   };
 
@@ -546,24 +547,27 @@ export function TechBotAssistant() {
     activeRef.current = false;
     pausedRef.current = false;
     busyRef.current = false;
+    setCaption(null);
     stopAllAudioAndMic();
     setExpression("idle");
   };
 
   useEffect(() => {
-    return () => stopAllAudioAndMic();
+    return () => {
+      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
+      stopAllAudioAndMic();
+    };
   }, [stopAllAudioAndMic]);
 
   const spot = ROAM_SPOTS[spotIndex];
-  const currentLangLabel = LANG_OPTIONS.find((o) => o.code === lang)?.label || "EN";
 
   return (
     <>
-      {/* Sleek Top Control Bar (NO chat box!) */}
+      {/* Minimal Clean Top Bar — ONLY status dot + controls (NO cluttered text, NO language picker!) */}
       {active && (
         <div
           data-testid="techbot-topbar"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-3 py-2 rounded-full bg-[#0b1220]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl shadow-cyan-950/60 max-w-[95vw]"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
         >
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -578,69 +582,77 @@ export function TechBotAssistant() {
                       : "bg-blue-400 animate-pulse"
             }`}
           />
-          <span
-            data-testid="techbot-status"
-            className="text-xs font-medium text-slate-100 truncate max-w-[40vw] sm:max-w-[300px]"
+          <button
+            onClick={interruptAndListen}
+            className="p-1.5 rounded-full hover:bg-[var(--bg-surface-hover)] text-emerald-500 transition cursor-pointer"
+            title="Speak / Interrupt"
+            aria-label="Speak or interrupt"
           >
-            {statusText}
-          </span>
-          <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-slate-700/80">
-            <button
-              onClick={manualMicTap}
-              className="p-1.5 rounded-full hover:bg-white/10 text-emerald-400 transition cursor-pointer"
-              title="Tap to speak"
-              aria-label="Tap to speak"
-            >
-              <Mic className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={cycleLang}
-              className="px-1.5 py-1 rounded-full hover:bg-white/10 text-[10px] font-mono font-bold text-cyan-300 transition cursor-pointer"
-              title="Switch voice language"
-              aria-label="Switch voice language"
-            >
-              {currentLangLabel}
-            </button>
-            <button
-              onClick={togglePause}
-              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 transition cursor-pointer"
-              title={paused ? "Resume" : "Pause"}
-              aria-label={paused ? "Resume" : "Pause"}
-            >
-              {paused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
-            </button>
-            <button
-              onClick={() => setMuted((m) => !m)}
-              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 transition cursor-pointer"
-              title={muted ? "Unmute" : "Mute"}
-              aria-label={muted ? "Unmute" : "Mute"}
-            >
-              {muted ? <VolumeX className="w-3.5 h-3.5 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-400" />}
-            </button>
-            <button
-              onClick={stopAssistant}
-              className="p-1.5 rounded-full hover:bg-rose-500/20 text-rose-400 transition cursor-pointer"
-              title="Stop assistant"
-              aria-label="Stop assistant"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-            </button>
-          </div>
+            <Mic className="w-4 h-4" />
+          </button>
+          <button
+            onClick={togglePause}
+            className="p-1.5 rounded-full hover:bg-[var(--bg-surface-hover)] tw-text-primary transition cursor-pointer"
+            title={paused ? "Resume" : "Pause"}
+            aria-label={paused ? "Resume" : "Pause"}
+          >
+            {paused ? <Play className="w-4 h-4 text-emerald-500" /> : <Pause className="w-4 h-4 text-amber-500" />}
+          </button>
+          <button
+            onClick={() => {
+              const next = !muted;
+              setMuted(next);
+              if (next) cancelSpeech();
+            }}
+            className="p-1.5 rounded-full hover:bg-[var(--bg-surface-hover)] tw-text-primary transition cursor-pointer"
+            title={muted ? "Unmute" : "Mute"}
+            aria-label={muted ? "Unmute" : "Mute"}
+          >
+            {muted ? <VolumeX className="w-4 h-4 tw-text-muted" /> : <Volume2 className="w-4 h-4 text-cyan-500" />}
+          </button>
+          <button
+            onClick={stopAssistant}
+            className="p-1.5 rounded-full hover:bg-rose-500/15 text-rose-500 transition cursor-pointer"
+            title="Stop assistant"
+            aria-label="Stop assistant"
+          >
+            <Square className="w-3.5 h-3.5 fill-current" />
+          </button>
         </div>
       )}
 
-      {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON) */}
+      {/* On-Screen Auto-Fading Subtitle Overlay (Adapts to Dark & Light mode automatically!) */}
+      {active && caption && (
+        <div
+          data-testid="techbot-subtitle"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[55] max-w-[88vw] sm:max-w-xl px-5 py-3 rounded-2xl tw-surface border border-[var(--border-strong)] shadow-2xl text-center pointer-events-none transition-opacity duration-500"
+        >
+          <p
+            className={`text-sm sm:text-base font-medium leading-snug ${
+              caption.role === "user"
+                ? "text-blue-500"
+                : caption.role === "system"
+                  ? "text-amber-500"
+                  : "tw-text-primary"
+            }`}
+          >
+            {caption.role === "user" ? `“${caption.text}”` : caption.text}
+          </p>
+        </div>
+      )}
+
+      {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON — tap to interrupt & move!) */}
       <button
         data-testid="techbot-robot"
-        onClick={() => (active ? walkToNextSpot() : activateAssistant())}
+        onClick={() => (active ? interruptAndListen() : activateAssistant())}
         style={{ bottom: `${spot.bottom}px`, right: `${spot.right}px` }}
         className={`fixed z-50 rounded-full transition-all duration-700 ease-in-out cursor-pointer ${
           active
             ? "p-1 bg-transparent hover:scale-110"
             : "p-2 bg-[var(--bg-surface)] border border-blue-500/50 shadow-2xl shadow-blue-900/50 hover:scale-105"
         }`}
-        aria-label={active ? "Move TechBot assistant" : "Start TechBot voice assistant"}
-        title={active ? "TechBot active — tap to move" : "Tap to start TechBot voice assistant"}
+        aria-label={active ? "Interrupt and speak to TechBot" : "Start TechBot voice assistant"}
+        title={active ? "Tap to interrupt & speak" : "Tap to start TechBot voice assistant"}
       >
         <MiniRobotSvg expression={active ? expression : "idle"} size={active ? 68 : 44} />
       </button>

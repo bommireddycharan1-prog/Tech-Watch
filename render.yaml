@@ -49,3 +49,7 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         value: "mailto:verify@mythai.sbs"
+      - key: TINYFISH_API_KEY
+        sync: false
+      - key: TINYFISH_API_URL
+        value: "https://api.tinyfish.ai"

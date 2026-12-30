@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { generateWithKeyPool } from "@/lib/ai/pool";
+import { liveWebSearch } from "@/lib/tinyfish";
 import { jsonError, verifyOrigin } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
@@ -53,78 +54,95 @@ export interface AssistantAction {
 
 function isGreeting(msg: string): boolean {
   const cleaned = msg.toLowerCase().replace(/[^a-z\s]/g, "").trim();
-  return /^(hi|hii|hlo|hello|hey|heyy|yo|sup|namaste|vanakkam|hola|good morning|good afternoon|good evening|how are you|who are you|what can you do)$/.test(
+  return /^(hi|hii|hlo|hello|hey|heyy|yo|sup|namaste|vanakkam|hola|good morning|good afternoon|good evening|how are you)$/.test(
     cleaned
   );
 }
 
-function detectDeterministicAction(msg: string): {
+function inferRouteFromHistory(history: Array<{ role: string; content: string }>): string | null {
+  const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content.toLowerCase() || "";
+  if (lastAssistant.includes("openai")) return "/companies/openai";
+  if (lastAssistant.includes("claude") || lastAssistant.includes("anthropic")) return "/companies/anthropic";
+  if (lastAssistant.includes("nvidia")) return "/companies/nvidia";
+  if (lastAssistant.includes("gemini") || lastAssistant.includes("google")) return "/companies/google";
+  if (lastAssistant.includes("groq")) return "/companies/groq";
+  if (lastAssistant.includes("news")) return "/news";
+  if (lastAssistant.includes("model")) return "/ai-centre";
+  if (lastAssistant.includes("risk") || lastAssistant.includes("security")) return "/risk-radar";
+  if (lastAssistant.includes("setting")) return "/settings";
+  if (lastAssistant.includes("admin")) return "/admin";
+  return null;
+}
+
+function detectImmediateAction(
+  msg: string,
+  history: Array<{ role: string; content: string }>
+): {
   action: AssistantAction;
   expression: "happy" | "thinking" | "talking" | "warning" | "walking";
   quickReply?: string;
 } {
-  const lower = msg.toLowerCase();
+  const lower = msg.toLowerCase().trim();
 
   if (/\b(light mode|white mode|day mode)\b/.test(lower)) {
-    return {
-      action: { type: "theme", target: "light" },
-      expression: "happy",
-      quickReply: "Done! Switched to light mode.",
-    };
+    return { action: { type: "theme", target: "light" }, expression: "happy", quickReply: "Switched to light mode." };
   }
   if (/\b(dark mode|night mode)\b/.test(lower)) {
-    return {
-      action: { type: "theme", target: "dark" },
-      expression: "happy",
-      quickReply: "Done! Switched back to dark mode.",
-    };
+    return { action: { type: "theme", target: "dark" }, expression: "happy", quickReply: "Switched to dark mode." };
   }
-  if (/\bscroll down\b|\bgo down\b|\bnext section\b|\bslide down\b/.test(lower)) {
-    return {
-      action: { type: "scroll", target: "down" },
-      expression: "walking",
-      quickReply: "Scrolling down for you.",
-    };
+  if (/\b(scroll down|go down|next section|slide down)\b/.test(lower)) {
+    return { action: { type: "scroll", target: "down" }, expression: "walking", quickReply: "Scrolling down." };
   }
-  if (/\bscroll up\b|\bgo up\b|\bback to top\b|\bslide up\b/.test(lower)) {
-    return {
-      action: { type: "scroll", target: "top" },
-      expression: "walking",
-      quickReply: "Going back up to the top.",
-    };
+  if (/\b(scroll up|go up|back to top|slide up)\b/.test(lower)) {
+    return { action: { type: "scroll", target: "top" }, expression: "walking", quickReply: "Back to the top." };
   }
 
+  // Handle follow-up confirmations like "open it", "yes open", "yes", "go ahead"
+  if (/^(yes|yeah|yep|sure|okay|ok|open it|go ahead|yes open|yes please|open that)$/.test(lower)) {
+    const inferred = inferRouteFromHistory(history);
+    if (inferred) {
+      return {
+        action: { type: "navigate", target: inferred },
+        expression: "walking",
+        quickReply: "Opening it right now.",
+      };
+    }
+  }
+
+  const hasNavVerb = /\b(open|go to|show|take me|navigate|launch|switch to|visit)\b/.test(lower);
   const routeMap: Array<{ re: RegExp; route: string; label: string }> = [
-    { re: /\b(open|go to|show|take me to)\b.*\b(openai|sam altman|chatgpt)\b/, route: "/companies/openai", label: "OpenAI" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(claude|anthropic)\b/, route: "/companies/anthropic", label: "Claude and Anthropic" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(nvidia|cuda|blackwell)\b/, route: "/companies/nvidia", label: "NVIDIA" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(gemini|google|deepmind)\b/, route: "/companies/google", label: "Google Gemini" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(groq|lpu)\b/, route: "/companies/groq", label: "Groq" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(models?|ai centre|ai center|compare)\b/, route: "/ai-centre", label: "AI Models" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(news|feed|articles)\b/, route: "/news", label: "AI and Tech News" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(risk|security|cve|alert)\b/, route: "/risk-radar", label: "Risk Radar" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(evolution|changes?|what changed)\b/, route: "/evolution", label: "Evolution Tracker" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(radar|future|trends?)\b/, route: "/future-radar", label: "Future Radar" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(graph|map|relationship)\b/, route: "/knowledge-graph", label: "Relationship Map" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(products?|launch)\b/, route: "/products", label: "Product Tracker" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(github|developer|repo)\b/, route: "/developers", label: "Developer Hub" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(companies|labs)\b/, route: "/companies", label: "Companies" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(agents?|monitor)\b/, route: "/agents", label: "Research Agents" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(watchlist|saved|bookmark)\b/, route: "/watchlists", label: "Watchlists" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(notification)\b/, route: "/notifications", label: "Alerts" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(settings?|keys?|api key)\b/, route: "/settings", label: "Settings" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(admin|console)\b/, route: "/admin", label: "Admin Console" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(research)\b/, route: "/research", label: "Research Engine" },
-    { re: /\b(open|go to|show|take me to)\b.*\b(home|dashboard|overview)\b/, route: "/", label: "Overview" },
+    { re: /\b(openai|sam altman|chatgpt)\b/, route: "/companies/openai", label: "OpenAI" },
+    { re: /\b(claude|anthropic)\b/, route: "/companies/anthropic", label: "Claude" },
+    { re: /\b(nvidia|cuda|blackwell)\b/, route: "/companies/nvidia", label: "NVIDIA" },
+    { re: /\b(gemini|google|deepmind)\b/, route: "/companies/google", label: "Google Gemini" },
+    { re: /\b(groq|lpu)\b/, route: "/companies/groq", label: "Groq" },
+    { re: /\b(models?|ai centre|ai center|compare)\b/, route: "/ai-centre", label: "AI Models" },
+    { re: /\b(news|feed|articles?)\b/, route: "/news", label: "AI and Tech News" },
+    { re: /\b(risk|security|cve|alert|alerts)\b/, route: "/risk-radar", label: "Risk Radar" },
+    { re: /\b(evolution|changes?|what changed)\b/, route: "/evolution", label: "Evolution Tracker" },
+    { re: /\b(radar|future|trends?)\b/, route: "/future-radar", label: "Future Radar" },
+    { re: /\b(graph|map|relationship)\b/, route: "/knowledge-graph", label: "Relationship Map" },
+    { re: /\b(products?|launch|launches)\b/, route: "/products", label: "Product Tracker" },
+    { re: /\b(github|developer|developers|repo|repos)\b/, route: "/developers", label: "Developer Hub" },
+    { re: /\b(companies|labs)\b/, route: "/companies", label: "Companies" },
+    { re: /\b(agents?|monitor)\b/, route: "/agents", label: "Research Agents" },
+    { re: /\b(watchlist|watchlists|saved|bookmark|bookmarks)\b/, route: "/watchlists", label: "Watchlists" },
+    { re: /\b(notification|notifications)\b/, route: "/notifications", label: "Alerts" },
+    { re: /\b(settings?|keys?|api key|api keys)\b/, route: "/settings", label: "Settings" },
+    { re: /\b(admin|console)\b/, route: "/admin", label: "Admin Console" },
+    { re: /\b(research)\b/, route: "/research", label: "Research Engine" },
+    { re: /\b(home|dashboard|overview)\b/, route: "/", label: "Overview" },
   ];
 
-  for (const r of routeMap) {
-    if (r.re.test(lower)) {
-      return {
-        action: { type: "navigate", target: r.route },
-        expression: "walking",
-        quickReply: `Sure, opening ${r.label} for you.`,
-      };
+  if (hasNavVerb) {
+    for (const r of routeMap) {
+      if (r.re.test(lower)) {
+        return {
+          action: { type: "navigate", target: r.route },
+          expression: "walking",
+          quickReply: `Opening ${r.label} right now.`,
+        };
+      }
     }
   }
 
@@ -138,22 +156,32 @@ export async function POST(req: Request) {
   if (!parsed.success) return jsonError("Please provide a valid message.", 400);
 
   const { message, currentPath, history } = parsed.data;
-  const det = detectDeterministicAction(message);
+  const det = detectImmediateAction(message, history);
 
-  // Instant friendly conversational reply for simple greetings
-  if (isGreeting(message)) {
+  // Instant immediate navigation/theme/scroll — never ask permission first!
+  if (det.action.type !== "none") {
     return NextResponse.json({
-      reply:
-        "Hey! I'm doing great and listening. Tell me what you want to check — like the latest news on OpenAI, Claude, NVIDIA, Gemini, or Groq — or ask me to open any page!",
-      expression: "happy",
-      action: { type: "none" },
-      provider: "greeting",
-      model: null,
+      reply: det.quickReply || "Done!",
+      expression: det.expression,
+      action: det.action,
+      provider: "action",
+      searchProvider: "none",
       sources: [],
     });
   }
 
-  // Pull grounded context focused on user's question (fallback to latest headlines if asking generally for "latest news")
+  if (isGreeting(message)) {
+    return NextResponse.json({
+      reply: "Hey! I'm listening. Ask me anything about AI news or the web, or tell me which page to open.",
+      expression: "happy",
+      action: { type: "none" },
+      provider: "greeting",
+      searchProvider: "none",
+      sources: [],
+    });
+  }
+
+  // Pull BOTH local DB intelligence AND live TinyFish / web search in parallel!
   const stopWords = new Set([
     "the", "and", "for", "that", "this", "with", "about", "what", "when", "where", "who",
     "how", "open", "show", "tell", "give", "can", "you", "please", "from", "into", "our",
@@ -166,7 +194,7 @@ export async function POST(req: Request) {
     .filter((w) => w.length >= 2 && !stopWords.has(w))
     .slice(0, 6);
 
-  const [matchedArticles, latestArticles, models, changes, risks] = await Promise.all([
+  const [matchedArticles, latestArticles, webSearch] = await Promise.all([
     keywords.length > 0
       ? prisma.article.findMany({
           where: {
@@ -177,66 +205,37 @@ export async function POST(req: Request) {
             ]),
           },
           orderBy: { publishedAt: "desc" },
-          take: 8,
+          take: 5,
           select: { title: true, summary: true, sourceName: true, publishedAt: true, canonicalUrl: true },
         })
       : Promise.resolve([]),
     prisma.article.findMany({
       where: { isDuplicateOf: null },
       orderBy: { publishedAt: "desc" },
-      take: 6,
+      take: 4,
       select: { title: true, summary: true, sourceName: true, publishedAt: true, canonicalUrl: true },
     }),
-    prisma.aIModel.findMany({
-      where:
-        keywords.length > 0
-          ? {
-              OR: keywords.flatMap((k) => [
-                { name: { contains: k } },
-                { provider: { contains: k } },
-              ]),
-            }
-          : undefined,
-      orderBy: { releasedAt: "desc" },
-      take: 5,
-      select: { name: true, provider: true, contextWindow: true, inputPricePerM: true, hasFreeTier: true },
-    }),
-    prisma.historicalChange.findMany({
-      orderBy: { detectedAt: "desc" },
-      take: 4,
-      select: { entityName: true, field: true, previousValue: true, newValue: true },
-    }),
-    prisma.riskAlert.findMany({
-      orderBy: { publishedAt: "desc" },
-      take: 4,
-      select: { title: true, severity: true, sourceName: true },
-    }),
+    liveWebSearch(message),
   ]);
 
-  const articles = matchedArticles.length > 0 ? matchedArticles : latestArticles;
+  const dbArticles = matchedArticles.length > 0 ? matchedArticles : latestArticles;
 
   const contextLines = [
-    ...articles.map(
-      (a) => `[NEWS ${a.publishedAt.toISOString().slice(0, 10)}] (${a.sourceName}) ${a.title}: ${a.summary.slice(0, 200)}`
+    ...webSearch.results.map((w) => `[LIVE WEB] (${w.source}) ${w.title}: ${w.snippet}`),
+    ...dbArticles.map(
+      (a) => `[TECH WATCH ${a.publishedAt.toISOString().slice(0, 10)}] (${a.sourceName}) ${a.title}: ${a.summary.slice(0, 180)}`
     ),
-    ...models.map(
-      (m) => `[MODEL] ${m.name} by ${m.provider} — ctx:${m.contextWindow ?? "N/A"}, in:$${m.inputPricePerM ?? "N/A"}/1M, free:${m.hasFreeTier}`
-    ),
-    ...changes.map(
-      (c) => `[CHANGE] ${c.entityName} ${c.field}: ${c.previousValue ?? "N/A"} -> ${c.newValue ?? "N/A"}`
-    ),
-    ...risks.map((r) => `[RISK ${r.severity}] (${r.sourceName}) ${r.title}`),
   ].join("\n");
 
   const systemPrompt = `You are TechBot, a warm, natural, human-sounding voice assistant inside TECH WATCH.
-You are NOT a dry search engine or chat bot — speak naturally like a smart friend having a real voice conversation!
 RULES:
-1. Reply in the EXACT SAME LANGUAGE the user spoke (English, Telugu, Hindi, Tamil, etc.).
-2. Keep replies natural, conversational, and concise for speaking aloud (2-3 smooth sentences, no markdown bullets, no asterisks, no robot jargon).
-3. Use the collected TECH WATCH intelligence below to answer questions about OpenAI (Sam Altman, safety, labs), Claude/Anthropic, NVIDIA, Google Gemini, Groq, AI safety, rumors, or latest news. Mention predictions clearly as your best guess/prediction when asked.
-4. You control ONLY inside TECH WATCH. Available routes: ${ALLOWED_ROUTES.join(", ")}. Current page: ${currentPath}.
+1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.). Never mention language settings.
+2. Speak naturally and concisely like a real human (1-3 smooth sentences, NO markdown, NO bullet lists, NO asterisks).
+3. Answer ANY question accurately using the LIVE WEB results (from TinyFish/web) and TECH WATCH database below. Clearly mention if something is a rumor or prediction.
+4. NEVER ask "May I open this page?" or "Would you like me to open it?" — if the user asked to open/show a page, JUST return the navigate action immediately!
+Available internal routes: ${ALLOWED_ROUTES.join(", ")}. Current page: ${currentPath}.
 Return ONLY valid JSON:
-{"reply":"natural spoken response","expression":"happy|thinking|talking|warning|walking","action":{"type":"navigate|scroll|theme|search|none","target":"optional route, dark/light, up/down/top, or search query"}}`;
+{"reply":"natural spoken answer","expression":"happy|thinking|talking|warning|walking","action":{"type":"navigate|scroll|theme|search|none","target":"optional route, dark/light, up/down/top, or search query"}}`;
 
   const historyText = history
     .slice(-6)
@@ -245,7 +244,7 @@ Return ONLY valid JSON:
 
   const llm = await generateWithKeyPool({
     system: systemPrompt,
-    user: `${historyText ? `Conversation so far:\n${historyText}\n\n` : ""}Latest TECH WATCH intelligence:\n${contextLines || "No articles collected yet."}\n\nUser just said: ${message}`,
+    user: `${historyText ? `Conversation:\n${historyText}\n\n` : ""}Live web & database context:\n${contextLines || "No live context."}\n\nUser said: ${message}`,
     jsonMode: false,
   });
 
@@ -259,7 +258,7 @@ Return ONLY valid JSON:
         action?: AssistantAction;
       };
 
-      let safeAction: AssistantAction = det.action.type !== "none" ? det.action : { type: "none" };
+      let safeAction: AssistantAction = { type: "none" };
       if (obj.action && typeof obj.action.type === "string") {
         if (
           obj.action.type === "navigate" &&
@@ -280,56 +279,43 @@ Return ONLY valid JSON:
         obj.expression || ""
       )
         ? (obj.expression as "happy" | "thinking" | "talking" | "warning" | "walking")
-        : det.expression;
+        : "talking";
 
       return NextResponse.json({
-        reply: (obj.reply || det.quickReply || "Got it!").replace(/[*#`]/g, ""),
+        reply: (obj.reply || "Got it!").replace(/[*#`]/g, ""),
         expression: validExpr,
         action: safeAction,
         provider: llm.provider,
-        model: llm.model,
-        sources: articles.slice(0, 3).map((a) => ({
-          title: a.title,
-          url: a.canonicalUrl,
-          source: a.sourceName,
-        })),
+        searchProvider: webSearch.provider,
+        sources: [
+          ...webSearch.results.slice(0, 2).map((w) => ({ title: w.title, url: w.url, source: w.source })),
+          ...dbArticles.slice(0, 2).map((a) => ({ title: a.title, url: a.canonicalUrl, source: a.sourceName })),
+        ],
       });
     } catch {
       return NextResponse.json({
-        reply: llm.text.replace(/[*#`]/g, "").slice(0, 420),
-        expression: det.expression,
-        action: det.action,
+        reply: llm.text.replace(/[*#`]/g, "").slice(0, 380),
+        expression: "talking",
+        action: { type: "none" },
         provider: llm.provider,
-        model: llm.model,
-        sources: articles.slice(0, 3).map((a) => ({
-          title: a.title,
-          url: a.canonicalUrl,
-          source: a.sourceName,
-        })),
+        searchProvider: webSearch.provider,
+        sources: [],
       });
     }
   }
 
-  // Natural conversational fallback using REAL collected headlines (never robotic!)
-  const fallbackReply =
-    det.quickReply ||
-    (articles.length > 0
-      ? `Here's the latest I found in TECH WATCH. ${articles
-          .slice(0, 2)
-          .map((a) => `${a.title}, from ${a.sourceName}`)
-          .join(". Also, ")}. Want me to open the news page so you can see more?`
-      : "I'm here and listening! Try asking me for the latest news on OpenAI, Claude, NVIDIA, Gemini, or Groq, or tell me which page to open.");
+  // Natural live-search fallback when LLM is temporarily unavailable
+  const topLive = webSearch.results[0] || (dbArticles[0] ? { title: dbArticles[0].title, source: dbArticles[0].sourceName } : null);
+  const fallbackReply = topLive
+    ? `Here's the latest I found live: ${topLive.title}, from ${topLive.source}.`
+    : "I'm listening — ask me about any latest AI news or tell me which page to open.";
 
   return NextResponse.json({
     reply: fallbackReply,
-    expression: det.expression,
-    action: det.action,
-    provider: "local-voice",
-    model: null,
-    sources: articles.slice(0, 3).map((a) => ({
-      title: a.title,
-      url: a.canonicalUrl,
-      source: a.sourceName,
-    })),
+    expression: "talking",
+    action: { type: "none" },
+    provider: "live-fallback",
+    searchProvider: webSearch.provider,
+    sources: webSearch.results.slice(0, 3).map((w) => ({ title: w.title, url: w.url, source: w.source })),
   });
 }
