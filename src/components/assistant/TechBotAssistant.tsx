@@ -51,6 +51,12 @@ const ROAM_SPOTS = [
   { bottom: 24, right: 210 },
 ];
 
+// Silence window after you stop speaking before sending your complete turn
+const TURN_SILENCE_MS = 1100;
+// Sustained voice-energy threshold while robot is talking to trigger Dot-style barge-in
+const BARGE_IN_RMS_THRESHOLD = 0.065;
+const BARGE_IN_HOLD_MS = 260;
+
 function splitIntoSpeechChunks(text: string): string[] {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return [];
@@ -95,18 +101,14 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
       viewBox="0 0 64 64"
       className={
         expression === "talking"
-          ? "drop-shadow-[0_0_14px_rgba(34,211,238,0.55)]"
+          ? "drop-shadow-[0_0_16px_rgba(34,211,238,0.6)]"
           : expression === "listening"
             ? "drop-shadow-[0_0_14px_rgba(16,185,129,0.55)]"
             : "drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
       }
     >
       <line x1="32" y1="5" x2="32" y2="14" stroke={antennaColor} strokeWidth="3" strokeLinecap="round" />
-      <circle cx="32" cy="5" r="4" fill={antennaColor}>
-        {(expression === "listening" || expression === "talking") && (
-          <animate attributeName="r" values="3;6;3" dur="0.9s" repeatCount="indefinite" />
-        )}
-      </circle>
+      <circle cx="32" cy="5" r="4" fill={antennaColor} />
       <rect x="6" y="25" width="6" height="14" rx="3" fill="#1e293b" stroke={eyeColor} strokeWidth="1.5" />
       <rect x="52" y="25" width="6" height="14" rx="3" fill="#1e293b" stroke={eyeColor} strokeWidth="1.5" />
       <rect x="11" y="14" width="42" height="34" rx="12" fill="#0f172a" stroke={eyeColor} strokeWidth="2.5" />
@@ -165,11 +167,13 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
 }
 
 /**
- * Endless Hands-Free Voice Assistant:
- * - Shows ONLY the user's spoken input as an auto-fading floating subtitle (dark/light aware).
- * - Speaks complete responses aloud in chunked utterances so long answers never cut off.
- * - True endless loop: automatically keeps listening forever until Pause or Stop is tapped.
- * - Full in-app control: navigate, search, scroll, theme, history, refresh, ingest, mark alerts read, click any visible button/link inside TECH WATCH.
+ * OpenAI Voice / Dot-style Continuous Full-Duplex Assistant:
+ * 1. One persistent hardware echo-cancelled mic stream (NO 5-second on/off beep or flicker).
+ * 2. SpeechRecognition runs with `continuous = true` + 1.1s natural silence-commit turn detection.
+ * 3. Hardware AEC-backed Web Audio VAD detects your voice WHILE TechBot is speaking and
+ *    instantly interrupts (`speechSynthesis.cancel()`) so you can cut in naturally like Dot.
+ * 4. Shows ONLY your spoken input as a clean auto-fading subtitle (dark & light mode aware).
+ * 5. Controls the entire TECH WATCH project immediately.
  */
 export function TechBotAssistant() {
   const router = useRouter();
@@ -185,15 +189,24 @@ export function TechBotAssistant() {
   const [history, setHistory] = useState<HistoryTurn[]>([]);
 
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
-  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const vadRafRef = useRef<number | null>(null);
+  const loudSinceRef = useRef<number | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
   const mutedRef = useRef(false);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
   const speechGenRef = useRef(0);
-  const lastTranscriptRef = useRef("");
+  const finalBufferRef = useRef("");
+  const interimBufferRef = useRef("");
+  const lastCommittedIdxRef = useRef(0);
   const historyRef = useRef<HistoryTurn[]>([]);
   const pathnameRef = useRef(pathname);
 
@@ -203,7 +216,7 @@ export function TechBotAssistant() {
   historyRef.current = history;
   pathnameRef.current = pathname;
 
-  const showUserCaption = useCallback((text: string, autoHideMs = 3800) => {
+  const showUserCaption = useCallback((text: string, autoHideMs = 3400) => {
     if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
     setUserCaption(text);
     if (autoHideMs > 0) {
@@ -211,7 +224,11 @@ export function TechBotAssistant() {
     }
   }, []);
 
-  const clearRestartTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
@@ -221,14 +238,35 @@ export function TechBotAssistant() {
   const cancelSpeech = useCallback(() => {
     speechGenRef.current++;
     speakingRef.current = false;
+    loudSinceRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
   }, []);
 
-  const stopAllAudioAndMic = useCallback(() => {
-    clearRestartTimer();
-    cancelSpeech();
+  const stopVad = useCallback(() => {
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    loudSinceRef.current = null;
+  }, []);
+
+  const releaseMicStream = useCallback(() => {
+    stopVad();
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+      analyserRef.current = null;
+    }
+  }, [stopVad]);
+
+  const stopRecognition = useCallback(() => {
+    clearTimers();
     try {
       recRef.current?.abort?.();
     } catch {
@@ -240,7 +278,16 @@ export function TechBotAssistant() {
       // ignore
     }
     recRef.current = null;
-  }, [clearRestartTimer, cancelSpeech]);
+    finalBufferRef.current = "";
+    interimBufferRef.current = "";
+    lastCommittedIdxRef.current = 0;
+  }, [clearTimers]);
+
+  const stopAll = useCallback(() => {
+    cancelSpeech();
+    stopRecognition();
+    releaseMicStream();
+  }, [cancelSpeech, stopRecognition, releaseMicStream]);
 
   const walkToNextSpot = useCallback(() => {
     setSpotIndex((prev) => (prev + 1) % ROAM_SPOTS.length);
@@ -257,23 +304,113 @@ export function TechBotAssistant() {
     }
   }, []);
 
-  const scheduleRestart = useCallback(
-    (delayMs = 450) => {
-      clearRestartTimer();
-      if (!activeRef.current || pausedRef.current) return;
-      restartTimerRef.current = setTimeout(() => {
-        if (activeRef.current && !pausedRef.current && !busyRef.current) {
-          startListeningRef.current();
-        }
-      }, delayMs);
-    },
-    [clearRestartTimer]
-  );
+  // Real-time hardware-AEC Voice Activity Detection for Dot-style mid-sentence barge-in
+  const startBargeInVad = useCallback(() => {
+    stopVad();
+    const analyser = analyserRef.current;
+    if (!analyser) return;
 
-  const startListening = useCallback(() => {
-    clearRestartTimer();
-    if (!activeRef.current || pausedRef.current || busyRef.current) return;
+    const samples = new Uint8Array(analyser.fftSize);
+    const loop = () => {
+      if (!activeRef.current || pausedRef.current) return;
+
+      if (speakingRef.current) {
+        analyser.getByteTimeDomainData(samples);
+        let sumSq = 0;
+        for (let i = 0; i < samples.length; i++) {
+          const norm = (samples[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / samples.length);
+
+        if (rms >= BARGE_IN_RMS_THRESHOLD) {
+          if (loudSinceRef.current === null) {
+            loudSinceRef.current = performance.now();
+          } else if (performance.now() - loudSinceRef.current >= BARGE_IN_HOLD_MS) {
+            // Instant Dot-style interruption!
+            cancelSpeech();
+            busyRef.current = false;
+            setExpression("listening");
+            if (!recRef.current) {
+              startContinuousRecognitionRef.current();
+            }
+          }
+        } else {
+          loudSinceRef.current = null;
+        }
+      } else {
+        loudSinceRef.current = null;
+      }
+
+      vadRafRef.current = requestAnimationFrame(loop);
+    };
+
+    vadRafRef.current = requestAnimationFrame(loop);
+  }, [cancelSpeech, stopVad]);
+
+  const acquirePersistentMic = useCallback(async (): Promise<boolean> => {
+    if (streamRef.current) return true;
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return true;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        startBargeInVad();
+      }
+      return true;
+    } catch {
+      setPaused(true);
+      pausedRef.current = true;
+      setExpression("warning");
+      showUserCaption("Tap lock icon → Microphone → Allow", 6000);
+      toast({
+        type: "warning",
+        title: "Microphone permission needed",
+        message: "Allow Microphone in browser settings, then tap Mic.",
+      });
+      return false;
+    }
+  }, [showUserCaption, startBargeInVad, toast]);
+
+  const flushTurn = useCallback(() => {
+    const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.replace(/\s+/g, " ").trim();
+    finalBufferRef.current = "";
+    interimBufferRef.current = "";
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (!combined || busyRef.current || !activeRef.current || pausedRef.current) return;
+    processSpeechRef.current(combined);
+  }, []);
+
+  const startContinuousRecognition = useCallback(() => {
+    if (!activeRef.current || pausedRef.current) return;
     if (typeof window === "undefined") return;
+    if (recRef.current) return; // Already open continuously!
 
     const SR =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
@@ -286,157 +423,138 @@ export function TechBotAssistant() {
       return;
     }
 
-    try {
-      recRef.current?.abort?.();
-    } catch {
-      // ignore
-    }
-
     const rec = new SR();
-    rec.continuous = false;
+    rec.continuous = true; // Stay continuously OPEN — NO 5-second on/off cycling!
     rec.interimResults = true;
     rec.lang = navigator.language || "en-US";
-    lastTranscriptRef.current = "";
-
-    let handled = false;
-    const commitTranscript = (text: string) => {
-      if (handled || !text.trim()) return;
-      handled = true;
-      lastTranscriptRef.current = "";
-      if (speakingRef.current) cancelSpeech();
-      processSpeechRef.current(text.trim());
-    };
+    lastCommittedIdxRef.current = 0;
 
     rec.onresult = (ev) => {
-      let interim = "";
-      let finalStr = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      // If robot is talking, ignore accidental speaker echo unless user barges in via AEC/VAD
+      if (speakingRef.current) return;
+
+      let newInterim = "";
+      for (let i = Math.max(ev.resultIndex, lastCommittedIdxRef.current); i < ev.results.length; i++) {
         const res = ev.results[i];
         const piece = res?.[0]?.transcript || "";
-        if (res?.isFinal) finalStr += piece;
-        else interim += piece;
-      }
-
-      const preview = (finalStr || interim).trim();
-      if (preview) {
-        if (speakingRef.current && preview.length >= 2) {
-          cancelSpeech();
-          busyRef.current = false;
+        if (res?.isFinal) {
+          finalBufferRef.current = `${finalBufferRef.current} ${piece}`.trim();
+          lastCommittedIdxRef.current = i + 1;
+        } else {
+          newInterim += piece;
         }
-        lastTranscriptRef.current = preview;
-        showUserCaption(preview, 0);
       }
+      interimBufferRef.current = newInterim.trim();
 
-      if (finalStr.trim()) {
-        commitTranscript(finalStr);
+      const preview = `${finalBufferRef.current} ${interimBufferRef.current}`.replace(/\s+/g, " ").trim();
+      if (preview) {
+        showUserCaption(preview, 0);
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => flushTurn(), TURN_SILENCE_MS);
       }
     };
 
     rec.onerror = (ev) => {
-      const errCode = ev?.error || "";
-      if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+      const code = ev?.error || "";
+      if (code === "not-allowed" || code === "service-not-allowed") {
         setPaused(true);
         pausedRef.current = true;
         setExpression("warning");
         showUserCaption("Tap lock icon → Microphone → Allow", 6000);
-        return;
       }
-      // Endless listening without flickering: calm restart gap
-      if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current) {
-        scheduleRestart(errCode === "network" ? 1800 : 750);
-      }
+      // On `no-speech`, stay calm & let `onend` transparently reopen if browser closed it
     };
 
     rec.onend = () => {
-      if (!handled && lastTranscriptRef.current.trim() && activeRef.current && !pausedRef.current && !speakingRef.current) {
-        commitTranscript(lastTranscriptRef.current);
-        return;
+      recRef.current = null;
+      // Flush any trailing words cleanly before restarting
+      const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+      if (pending && !busyRef.current && activeRef.current && !pausedRef.current) {
+        flushTurn();
       }
-      // Endless listening WITHOUT blinking back to idle between silent pauses
-      if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current) {
-        scheduleRestart(700);
+      // Reopen smoothly ONLY if still active & unpaused (rare browser idle timeout)
+      if (activeRef.current && !pausedRef.current) {
+        restartTimerRef.current = setTimeout(() => {
+          if (activeRef.current && !pausedRef.current && !recRef.current) {
+            startContinuousRecognition();
+          }
+        }, 450);
       }
     };
 
     recRef.current = rec;
-    setExpression("listening");
+    if (!speakingRef.current && !busyRef.current) {
+      setExpression("listening");
+    }
     try {
       rec.start();
     } catch {
-      scheduleRestart(900);
+      recRef.current = null;
     }
-  }, [cancelSpeech, clearRestartTimer, scheduleRestart, showUserCaption]);
+  }, [flushTurn, showUserCaption]);
 
-  const startListeningRef = useRef(startListening);
-  startListeningRef.current = startListening;
+  const startContinuousRecognitionRef = useRef(startContinuousRecognition);
+  startContinuousRecognitionRef.current = startContinuousRecognition;
 
-  const speakFullReply = useCallback(
-    (text: string, onDone: () => void) => {
-      if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+  const speakFullReply = useCallback((text: string, onDone: () => void) => {
+    if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      speakingRef.current = false;
+      onDone();
+      return;
+    }
+
+    const chunks = splitIntoSpeechChunks(text);
+    if (chunks.length === 0) {
+      onDone();
+      return;
+    }
+
+    const myGen = ++speechGenRef.current;
+    window.speechSynthesis.cancel();
+    speakingRef.current = true;
+    setExpression("talking");
+
+    let idx = 0;
+    const speakNext = () => {
+      if (myGen !== speechGenRef.current || !activeRef.current || pausedRef.current) {
+        speakingRef.current = false;
+        return;
+      }
+      if (idx >= chunks.length) {
         speakingRef.current = false;
         onDone();
         return;
       }
 
-      const chunks = splitIntoSpeechChunks(text);
-      if (chunks.length === 0) {
-        onDone();
-        return;
+      const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+      utter.rate = 1.03;
+      utter.pitch = 1.02;
+      utter.onend = () => speakNext();
+      utter.onerror = () => speakNext();
+      window.speechSynthesis.speak(utter);
+    };
+
+    speakNext();
+  }, []);
+
+  const clickVisibleElementByText = useCallback(
+    (label: string) => {
+      const needle = label.toLowerCase().trim();
+      if (!needle) return;
+      const candidates = Array.from(document.querySelectorAll("button, a"));
+      const match = candidates.find((el) => {
+        const txt = (el.textContent || "").toLowerCase().trim();
+        const aria = (el.getAttribute("aria-label") || "").toLowerCase().trim();
+        return (txt && txt.includes(needle)) || (aria && aria.includes(needle));
+      }) as HTMLElement | undefined;
+
+      if (match && !match.closest("[data-testid='techbot-topbar']")) {
+        walkToNextSpot();
+        match.click();
       }
-
-      // Stop microphone while robot speaks so it NEVER hears its own voice / loops!
-      clearRestartTimer();
-      try {
-        recRef.current?.abort?.();
-      } catch {
-        // ignore
-      }
-
-      const myGen = ++speechGenRef.current;
-      window.speechSynthesis.cancel();
-      speakingRef.current = true;
-      setExpression("talking");
-
-      let idx = 0;
-      const speakNext = () => {
-        if (myGen !== speechGenRef.current || !activeRef.current || pausedRef.current) {
-          speakingRef.current = false;
-          return;
-        }
-        if (idx >= chunks.length) {
-          speakingRef.current = false;
-          onDone();
-          return;
-        }
-
-        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
-        utter.rate = 1.02;
-        utter.pitch = 1.02;
-        utter.onend = () => speakNext();
-        utter.onerror = () => speakNext();
-        window.speechSynthesis.speak(utter);
-      };
-
-      speakNext();
     },
-    [clearRestartTimer]
+    [walkToNextSpot]
   );
-
-  const clickVisibleElementByText = useCallback((label: string) => {
-    const needle = label.toLowerCase().trim();
-    if (!needle) return;
-    const candidates = Array.from(document.querySelectorAll("button, a"));
-    const match = candidates.find((el) => {
-      const txt = (el.textContent || "").toLowerCase().trim();
-      const aria = (el.getAttribute("aria-label") || "").toLowerCase().trim();
-      return (txt && txt.includes(needle)) || (aria && aria.includes(needle));
-    }) as HTMLElement | undefined;
-
-    if (match && !match.closest("[data-testid='techbot-topbar']")) {
-      walkToNextSpot();
-      match.click();
-    }
-  }, [walkToNextSpot]);
 
   const executeInAppAction = useCallback(
     async (action?: { type?: string; target?: string }) => {
@@ -498,16 +616,9 @@ export function TechBotAssistant() {
     async (transcript: string) => {
       if (busyRef.current) return;
       busyRef.current = true;
-      clearRestartTimer();
       cancelSpeech();
-      try {
-        recRef.current?.stop();
-      } catch {
-        // ignore
-      }
-
       setExpression("thinking");
-      showUserCaption(transcript, 3600);
+      showUserCaption(transcript, 3200);
 
       try {
         const res = await fetch("/api/assistant", {
@@ -538,45 +649,22 @@ export function TechBotAssistant() {
         speakFullReply(reply, () => {
           busyRef.current = false;
           if (activeRef.current && !pausedRef.current) {
-            scheduleRestart(350);
+            setExpression("listening");
+            if (!recRef.current) startContinuousRecognitionRef.current();
           } else {
             setExpression("idle");
           }
         });
       } catch {
         busyRef.current = false;
-        setExpression("warning");
-        if (activeRef.current && !pausedRef.current) {
-          scheduleRestart(1200);
-        }
+        setExpression(activeRef.current && !pausedRef.current ? "listening" : "warning");
       }
     },
-    [cancelSpeech, clearRestartTimer, executeInAppAction, scheduleRestart, showUserCaption, speakFullReply]
+    [cancelSpeech, executeInAppAction, showUserCaption, speakFullReply]
   );
 
   const processSpeechRef = useRef(processSpeech);
   processSpeechRef.current = processSpeech;
-
-  const requestMicPermission = useCallback(async (): Promise<boolean> => {
-    if (typeof window === "undefined") return false;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return true;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
-      return true;
-    } catch {
-      setPaused(true);
-      pausedRef.current = true;
-      setExpression("warning");
-      showUserCaption("Tap lock icon → Microphone → Allow", 6000);
-      toast({
-        type: "warning",
-        title: "Microphone permission needed",
-        message: "Set Microphone to Allow in your browser settings, then tap Mic.",
-      });
-      return false;
-    }
-  }, [showUserCaption, toast]);
 
   const activateAssistant = async () => {
     unlockMobileSpeech();
@@ -585,36 +673,38 @@ export function TechBotAssistant() {
     activeRef.current = true;
     pausedRef.current = false;
     setExpression("happy");
-    const ok = await requestMicPermission();
+    const ok = await acquirePersistentMic();
     if (ok && activeRef.current && !pausedRef.current) {
-      startListening();
+      startContinuousRecognition();
     }
   };
 
-  const interruptAndListen = async () => {
+  const interruptNow = async () => {
     unlockMobileSpeech();
     cancelSpeech();
     busyRef.current = false;
-    const ok = await requestMicPermission();
-    if (!ok) return;
     setPaused(false);
     pausedRef.current = false;
-    startListening();
+    const ok = await acquirePersistentMic();
+    if (!ok) return;
+    setExpression("listening");
+    if (!recRef.current) startContinuousRecognition();
   };
 
   const togglePause = async () => {
     if (paused) {
       unlockMobileSpeech();
-      const ok = await requestMicPermission();
+      const ok = await acquirePersistentMic();
       if (!ok) return;
       setPaused(false);
       pausedRef.current = false;
-      startListening();
+      startContinuousRecognition();
     } else {
       setPaused(true);
       pausedRef.current = true;
       busyRef.current = false;
-      stopAllAudioAndMic();
+      cancelSpeech();
+      stopRecognition();
       setExpression("idle");
       setUserCaption(null);
     }
@@ -627,22 +717,22 @@ export function TechBotAssistant() {
     pausedRef.current = false;
     busyRef.current = false;
     setUserCaption(null);
-    stopAllAudioAndMic();
+    stopAll();
     setExpression("idle");
   };
 
   useEffect(() => {
     return () => {
       if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
-      stopAllAudioAndMic();
+      stopAll();
     };
-  }, [stopAllAudioAndMic]);
+  }, [stopAll]);
 
   const spot = ROAM_SPOTS[spotIndex];
 
   return (
     <>
-      {/* Minimal Clean Top Bar — ONLY status dot + controls */}
+      {/* Minimal Dot-style Top Bar */}
       {active && (
         <div
           data-testid="techbot-topbar"
@@ -662,7 +752,7 @@ export function TechBotAssistant() {
             }`}
           />
           <button
-            onClick={interruptAndListen}
+            onClick={interruptNow}
             className="p-1.5 rounded-full hover:bg-[var(--bg-surface-hover)] text-emerald-500 transition cursor-pointer"
             title="Speak / Interrupt"
             aria-label="Speak or interrupt"
@@ -700,7 +790,7 @@ export function TechBotAssistant() {
         </div>
       )}
 
-      {/* Auto-fading on-screen subtitle showing ONLY what YOU spoke (Dark & Light mode aware!) */}
+      {/* Auto-fading on-screen subtitle showing ONLY what YOU spoke */}
       {active && userCaption && (
         <div
           data-testid="techbot-subtitle"
@@ -715,7 +805,7 @@ export function TechBotAssistant() {
       {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON — tap to interrupt!) */}
       <button
         data-testid="techbot-robot"
-        onClick={() => (active ? interruptAndListen() : activateAssistant())}
+        onClick={() => (active ? interruptNow() : activateAssistant())}
         style={{ bottom: `${spot.bottom}px`, right: `${spot.right}px` }}
         className={`fixed z-50 rounded-full transition-all duration-700 ease-in-out cursor-pointer ${
           active
