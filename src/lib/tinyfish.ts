@@ -92,12 +92,24 @@ export async function liveWebSearch(query: string): Promise<{
     const rawItems = parsed.rss?.channel?.item;
     const list = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : [];
 
-    const results: WebSearchResult[] = list.slice(0, 5).map((item) => ({
-      title: stripHtml(String(item.title || "")).slice(0, 200),
-      url: String(item.link || ""),
-      snippet: stripHtml(String(item.description || item.title || "")).slice(0, 240),
-      source: stripHtml(String(item.source || "Live Web News")),
-    })).filter((r) => r.title && r.url);
+    const results: WebSearchResult[] = list
+      .slice(0, 5)
+      .map((item) => {
+        const rawSource = item.source;
+        const sourceText =
+          typeof rawSource === "string"
+            ? rawSource
+            : rawSource && typeof rawSource === "object" && typeof (rawSource as Record<string, unknown>)["#text"] === "string"
+              ? String((rawSource as Record<string, unknown>)["#text"])
+              : "Live Web News";
+        return {
+          title: stripHtml(String(item.title || "")).slice(0, 200),
+          url: String(item.link || ""),
+          snippet: stripHtml(String(item.description || item.title || "")).slice(0, 240),
+          source: stripHtml(sourceText),
+        };
+      })
+      .filter((r) => r.title && r.url);
 
     return { results, provider: results.length > 0 ? "live-rss" : "none" };
   } catch {
