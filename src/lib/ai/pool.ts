@@ -146,26 +146,43 @@ export async function generateWithKeyPool(params: {
     try {
       let text = "";
       if (cand.provider === "gemini") {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand.model)}:generateContent?key=${encodeURIComponent(cand.apiKey)}`;
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: `${params.system}\n\n${params.user}` }] }],
-            generationConfig: {
-              temperature: 0.25,
-              ...(params.jsonMode ? { responseMimeType: "application/json" } : {}),
-            },
-          }),
-          signal: AbortSignal.timeout(25_000),
-        });
-        if (!res.ok) {
-          throw new Error(`Gemini HTTP ${res.status}`);
+        const modelChoices = Array.from(
+          new Set([cand.model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"])
+        );
+        let lastErr = "";
+        for (const modelName of modelChoices) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cand.apiKey)}`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `${params.system}\n\n${params.user}` }] }],
+              generationConfig: {
+                temperature: 0.45,
+                maxOutputTokens: 450,
+              },
+            }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+            if (text) {
+              if (cand.id) {
+                await prisma.aIKeyConfig
+                  .update({ where: { id: cand.id }, data: { lastUsedAt: new Date(), lastError: null } })
+                  .catch(() => {});
+              }
+              return { text, provider: cand.provider, model: modelName, label: cand.label };
+            }
+          } else {
+            lastErr = `Gemini ${modelName} HTTP ${res.status}`;
+            if (res.status === 401 || res.status === 403) break;
+          }
         }
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+        throw new Error(lastErr || "Gemini returned empty response");
       } else {
         const base = (cand.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
         const res = await fetch(`${base}/chat/completions`, {

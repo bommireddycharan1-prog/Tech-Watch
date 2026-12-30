@@ -2,14 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  Mic,
-  MicOff,
-  Send,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
+import { Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 
 type RobotExpression =
@@ -21,10 +14,9 @@ type RobotExpression =
   | "warning"
   | "walking";
 
-interface ChatLine {
+interface HistoryTurn {
   role: "user" | "assistant";
   content: string;
-  provider?: string;
 }
 
 interface SpeechRecognitionInstance {
@@ -38,15 +30,16 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
-// Safe screen coordinates (bottom/right offsets) the robot can walk between
-const ROBOT_SPOTS = [
-  { bottom: 20, right: 20 },
-  { bottom: 20, right: 120 },
-  { bottom: 88, right: 24 },
-  { bottom: 20, right: 210 },
+// Spots around the viewport the mini robot walks between when active
+const ROAM_SPOTS = [
+  { bottom: 24, right: 24 },
+  { bottom: 24, right: 160 },
+  { bottom: 96, right: 32 },
+  { bottom: 24, right: 280 },
+  { bottom: 110, right: 180 },
 ];
 
-function RobotFaceSvg({ expression, size = 44 }: { expression: RobotExpression; size?: number }) {
+function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; size?: number }) {
   const eyeColor =
     expression === "listening"
       ? "#10b981"
@@ -70,57 +63,50 @@ function RobotFaceSvg({ expression, size = 44 }: { expression: RobotExpression; 
         expression === "walking"
           ? "animate-bounce"
           : expression === "talking"
-            ? "animate-pulse"
-            : ""
+            ? "drop-shadow-[0_0_16px_rgba(34,211,238,0.65)]"
+            : expression === "listening"
+              ? "drop-shadow-[0_0_16px_rgba(16,185,129,0.65)]"
+              : "drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
       }
     >
       {/* Antenna */}
-      <line x1="32" y1="6" x2="32" y2="15" stroke={antennaColor} strokeWidth="3" strokeLinecap="round" />
-      <circle cx="32" cy="5.5" r="4" fill={antennaColor}>
+      <line x1="32" y1="5" x2="32" y2="14" stroke={antennaColor} strokeWidth="3" strokeLinecap="round" />
+      <circle cx="32" cy="5" r="4" fill={antennaColor}>
         {(expression === "listening" || expression === "talking") && (
-          <animate attributeName="r" values="3;5.5;3" dur="1s" repeatCount="indefinite" />
+          <animate attributeName="r" values="3;6;3" dur="0.9s" repeatCount="indefinite" />
         )}
       </circle>
 
-      {/* Side ears */}
-      <rect x="6" y="26" width="6" height="14" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-      <rect x="52" y="26" width="6" height="14" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
+      {/* Ears */}
+      <rect x="6" y="25" width="6" height="14" rx="3" fill="#1e293b" stroke={eyeColor} strokeWidth="1.5" />
+      <rect x="52" y="25" width="6" height="14" rx="3" fill="#1e293b" stroke={eyeColor} strokeWidth="1.5" />
 
       {/* Head */}
-      <rect
-        x="11"
-        y="15"
-        width="42"
-        height="34"
-        rx="12"
-        fill="#0f172a"
-        stroke={eyeColor}
-        strokeWidth="2.5"
-      />
+      <rect x="11" y="14" width="42" height="34" rx="12" fill="#0f172a" stroke={eyeColor} strokeWidth="2.5" />
 
       {/* Visor */}
-      <rect x="16" y="22" width="32" height="18" rx="6" fill="#070b14" />
+      <rect x="16" y="21" width="32" height="18" rx="6" fill="#070b14" />
 
       {/* Expressive Eyes */}
       {expression === "happy" ? (
         <>
-          <path d="M21 33 Q25 27 29 33" fill="none" stroke={eyeColor} strokeWidth="3" strokeLinecap="round" />
-          <path d="M35 33 Q39 27 43 33" fill="none" stroke={eyeColor} strokeWidth="3" strokeLinecap="round" />
+          <path d="M21 32 Q25 26 29 32" fill="none" stroke={eyeColor} strokeWidth="3" strokeLinecap="round" />
+          <path d="M35 32 Q39 26 43 32" fill="none" stroke={eyeColor} strokeWidth="3" strokeLinecap="round" />
         </>
       ) : expression === "thinking" ? (
         <>
-          <circle cx="24" cy="31" r="3" fill={eyeColor}>
-            <animate attributeName="cx" values="23;27;23" dur="1.6s" repeatCount="indefinite" />
+          <circle cx="24" cy="30" r="3" fill={eyeColor}>
+            <animate attributeName="cx" values="22;27;22" dur="1.4s" repeatCount="indefinite" />
           </circle>
-          <circle cx="40" cy="31" r="3" fill={eyeColor}>
-            <animate attributeName="cx" values="39;43;39" dur="1.6s" repeatCount="indefinite" />
+          <circle cx="40" cy="30" r="3" fill={eyeColor}>
+            <animate attributeName="cx" values="38;43;38" dur="1.4s" repeatCount="indefinite" />
           </circle>
         </>
       ) : (
         <>
           <rect
             x="21"
-            y={expression === "listening" ? "26" : "28"}
+            y={expression === "listening" ? "25" : "27"}
             width="7"
             height={expression === "listening" ? "10" : "7"}
             rx="3.5"
@@ -128,7 +114,7 @@ function RobotFaceSvg({ expression, size = 44 }: { expression: RobotExpression; 
           />
           <rect
             x="36"
-            y={expression === "listening" ? "26" : "28"}
+            y={expression === "listening" ? "25" : "27"}
             width="7"
             height={expression === "listening" ? "10" : "7"}
             rx="3.5"
@@ -137,113 +123,80 @@ function RobotFaceSvg({ expression, size = 44 }: { expression: RobotExpression; 
         </>
       )}
 
-      {/* Simple glowing chin status bar (no lip sync needed) */}
+      {/* Voice activity indicator bar (no lip sync) */}
       <rect
-        x="25"
-        y="43.5"
-        width="14"
+        x="23"
+        y="42.5"
+        width="18"
         height="2.5"
         rx="1.25"
         fill={eyeColor}
         opacity={expression === "talking" ? "1" : "0.45"}
-      />
+      >
+        {expression === "talking" && (
+          <animate attributeName="width" values="10;22;10" dur="0.55s" repeatCount="indefinite" />
+        )}
+      </rect>
 
-      {/* Little walking feet */}
-      <rect x="20" y="51" width="9" height="5" rx="2.5" fill="#1e293b" stroke={eyeColor} strokeWidth="1.2" />
-      <rect x="35" y="51" width="9" height="5" rx="2.5" fill="#1e293b" stroke={eyeColor} strokeWidth="1.2" />
+      {/* Feet */}
+      <rect x="19" y="51" width="10" height="5.5" rx="2.75" fill="#1e293b" stroke={eyeColor} strokeWidth="1.2" />
+      <rect x="35" y="51" width="10" height="5.5" rx="2.75" fill="#1e293b" stroke={eyeColor} strokeWidth="1.2" />
     </svg>
   );
 }
 
+/**
+ * Pure voice-first AI Assistant — NO chat box!
+ * When activated: a sleek top control bar appears (status + Pause/Resume + Stop)
+ * and the mini expressive robot appears freely on the screen, moving around and talking naturally.
+ */
 export function TechBotAssistant() {
   const router = useRouter();
   const pathname = usePathname();
   const { setTheme, toast } = useApp();
 
-  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [expression, setExpression] = useState<RobotExpression>("idle");
+  const [statusText, setStatusText] = useState("Listening…");
   const [spotIndex, setSpotIndex] = useState(0);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [listening, setListening] = useState(false);
-  const [continuous, setContinuous] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<ChatLine[]>([
-    {
-      role: "assistant",
-      content:
-        "Hi! I'm TechBot. Talk or type to me in any language — I can open any page, explain AI news (OpenAI, Claude, NVIDIA, Gemini, Groq), or give predictions!",
-    },
-  ]);
+  const [history, setHistory] = useState<HistoryTurn[]>([]);
 
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const continuousRef = useRef(false);
-  continuousRef.current = continuous;
+  const recRef = useRef<SpeechRecognitionInstance | null>(null);
+  const activeRef = useRef(false);
+  const pausedRef = useRef(false);
+  const mutedRef = useRef(false);
+  const busyRef = useRef(false);
+  const historyRef = useRef<HistoryTurn[]>([]);
+  const pathnameRef = useRef(pathname);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, open]);
+  activeRef.current = active;
+  pausedRef.current = paused;
+  mutedRef.current = muted;
+  historyRef.current = history;
+  pathnameRef.current = pathname;
 
-  const walkToNextSpot = useCallback(() => {
-    setSpotIndex((prev) => (prev + 1) % ROBOT_SPOTS.length);
+  const stopAllAudioAndMic = useCallback(() => {
+    try {
+      recRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    recRef.current = null;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
   }, []);
 
-  const speak = useCallback(
-    (text: string, onDone?: () => void) => {
-      if (!voiceEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
-        onDone?.();
-        return;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.rate = 1.03;
-        utter.onstart = () => setExpression("talking");
-        utter.onend = () => {
-          setExpression("idle");
-          onDone?.();
-        };
-        utter.onerror = () => {
-          setExpression("idle");
-          onDone?.();
-        };
-        window.speechSynthesis.speak(utter);
-      } catch {
-        onDone?.();
-      }
-    },
-    [voiceEnabled]
-  );
-
-  const executeInAppAction = useCallback(
-    (action?: { type?: string; target?: string }) => {
-      if (!action || !action.type || action.type === "none") return;
-
-      if (action.type === "navigate" && action.target && action.target.startsWith("/")) {
-        walkToNextSpot();
-        router.push(action.target);
-        toast({ type: "info", title: `TechBot navigated to ${action.target}` });
-      } else if (action.type === "search" && action.target) {
-        walkToNextSpot();
-        router.push(`/search?q=${encodeURIComponent(action.target)}`);
-      } else if (action.type === "theme" && (action.target === "dark" || action.target === "light")) {
-        setTheme(action.target);
-        toast({ type: "success", title: `Switched to ${action.target} mode` });
-      } else if (action.type === "scroll") {
-        walkToNextSpot();
-        if (action.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
-        else if (action.target === "bottom")
-          window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-        else if (action.target === "up") window.scrollBy({ top: -480, behavior: "smooth" });
-        else window.scrollBy({ top: 480, behavior: "smooth" });
-      }
-    },
-    [router, setTheme, toast, walkToNextSpot]
-  );
+  const walkToNextSpot = useCallback(() => {
+    setSpotIndex((prev) => (prev + 1) % ROAM_SPOTS.length);
+  }, []);
 
   const startListening = useCallback(() => {
+    if (!activeRef.current || pausedRef.current || busyRef.current) return;
     if (typeof window === "undefined") return;
+
     const SR =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
         .SpeechRecognition ||
@@ -251,16 +204,18 @@ export function TechBotAssistant() {
         .webkitSpeechRecognition;
 
     if (!SR) {
+      setStatusText("Voice requires Chrome or Edge");
+      setExpression("warning");
       toast({
         type: "warning",
-        title: "Voice input not supported",
-        message: "Use Chrome/Edge for voice commands, or type below.",
+        title: "Voice not supported in this browser",
+        message: "Open TECH WATCH in Chrome or Edge for live voice conversation.",
       });
       return;
     }
 
     try {
-      recognitionRef.current?.stop();
+      recRef.current?.stop();
     } catch {
       // ignore
     }
@@ -268,220 +223,255 @@ export function TechBotAssistant() {
     const rec = new SR();
     rec.continuous = false;
     rec.interimResults = false;
-    rec.lang = ""; // Auto-follows browser / spoken language
-    rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
-      if (transcript) {
-        handleSendRef.current(transcript);
+    rec.lang = ""; // Mirrors user's browser/spoken language
+
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript && activeRef.current && !pausedRef.current) {
+        processSpeechRef.current(transcript);
       }
     };
+
     rec.onerror = () => {
-      setListening(false);
-      setExpression("idle");
-    };
-    rec.onend = () => {
-      setListening(false);
+      // Silently resume after short pause if still active and unpaused
+      if (activeRef.current && !pausedRef.current && !busyRef.current) {
+        setTimeout(() => startListening(), 900);
+      }
     };
 
-    recognitionRef.current = rec;
-    setListening(true);
+    rec.onend = () => {
+      if (activeRef.current && !pausedRef.current && !busyRef.current) {
+        setTimeout(() => startListening(), 350);
+      }
+    };
+
+    recRef.current = rec;
     setExpression("listening");
-    rec.start();
+    setStatusText("Listening…");
+    try {
+      rec.start();
+    } catch {
+      // Already running
+    }
   }, [toast]);
 
-  const sendMessage = useCallback(
-    async (textToSend: string) => {
-      const trimmed = textToSend.trim();
-      if (!trimmed || busy) return;
-      setInput("");
-      setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
-      setBusy(true);
+  const speakNatural = useCallback(
+    (text: string, onDone: () => void) => {
+      if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        onDone();
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 1.02;
+        utter.pitch = 1.02;
+        utter.onstart = () => {
+          setExpression("talking");
+          setStatusText(text.length > 78 ? text.slice(0, 76) + "…" : text);
+        };
+        utter.onend = () => onDone();
+        utter.onerror = () => onDone();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        onDone();
+      }
+    },
+    []
+  );
+
+  const executeInAppAction = useCallback(
+    (action?: { type?: string; target?: string }) => {
+      if (!action || !action.type || action.type === "none") return;
+      if (action.type === "navigate" && action.target && action.target.startsWith("/")) {
+        walkToNextSpot();
+        router.push(action.target);
+      } else if (action.type === "search" && action.target) {
+        walkToNextSpot();
+        router.push(`/search?q=${encodeURIComponent(action.target)}`);
+      } else if (action.type === "theme" && (action.target === "dark" || action.target === "light")) {
+        setTheme(action.target);
+      } else if (action.type === "scroll") {
+        walkToNextSpot();
+        if (action.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
+        else if (action.target === "bottom")
+          window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+        else if (action.target === "up") window.scrollBy({ top: -520, behavior: "smooth" });
+        else window.scrollBy({ top: 520, behavior: "smooth" });
+      }
+    },
+    [router, setTheme, walkToNextSpot]
+  );
+
+  const processSpeech = useCallback(
+    async (transcript: string) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      try {
+        recRef.current?.stop();
+      } catch {
+        // ignore
+      }
+
       setExpression("thinking");
+      setStatusText(`“${transcript.length > 52 ? transcript.slice(0, 50) + "…" : transcript}”`);
 
       try {
         const res = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            message: trimmed,
-            currentPath: pathname,
-            history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+            message: transcript,
+            currentPath: pathnameRef.current,
+            history: historyRef.current.slice(-6),
           }),
         });
         const data = (await res.json()) as {
           reply?: string;
           expression?: RobotExpression;
           action?: { type?: string; target?: string };
-          provider?: string;
         };
 
-        const reply = data.reply || "Done!";
-        setMessages((prev) => [...prev, { role: "assistant", content: reply, provider: data.provider }]);
+        const reply = data.reply || "Got it!";
+        setHistory((prev) => [
+          ...prev.slice(-8),
+          { role: "user", content: transcript },
+          { role: "assistant", content: reply },
+        ]);
+
         setExpression(data.expression || "happy");
         executeInAppAction(data.action);
 
-        speak(reply, () => {
-          if (continuousRef.current) {
-            setTimeout(() => startListening(), 400);
+        speakNatural(reply, () => {
+          busyRef.current = false;
+          if (activeRef.current && !pausedRef.current) {
+            startListening();
+          } else {
+            setExpression("idle");
+            setStatusText(pausedRef.current ? "Paused" : "Stopped");
           }
         });
       } catch {
+        busyRef.current = false;
         setExpression("warning");
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: "Sorry, I hit a connection snag. Please try again." },
-        ]);
-      } finally {
-        setBusy(false);
+        setStatusText("Connection issue — listening again…");
+        if (activeRef.current && !pausedRef.current) {
+          setTimeout(() => startListening(), 1200);
+        }
       }
     },
-    [busy, pathname, messages, executeInAppAction, speak, startListening]
+    [executeInAppAction, speakNatural, startListening]
   );
 
-  const handleSendRef = useRef(sendMessage);
-  handleSendRef.current = sendMessage;
+  const processSpeechRef = useRef(processSpeech);
+  processSpeechRef.current = processSpeech;
 
-  const toggleVoiceMode = () => {
-    if (listening || continuous) {
-      setContinuous(false);
-      setListening(false);
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-      setExpression("idle");
-    } else {
-      setContinuous(true);
+  const activateAssistant = () => {
+    setActive(true);
+    setPaused(false);
+    setExpression("happy");
+    setStatusText("Hi! I'm listening…");
+    activeRef.current = true;
+    pausedRef.current = false;
+    setTimeout(() => startListening(), 150);
+  };
+
+  const togglePause = () => {
+    if (paused) {
+      setPaused(false);
+      pausedRef.current = false;
+      setStatusText("Listening…");
       startListening();
+    } else {
+      setPaused(true);
+      pausedRef.current = true;
+      busyRef.current = false;
+      stopAllAudioAndMic();
+      setExpression("idle");
+      setStatusText("Paused — tap Resume to talk");
     }
   };
 
-  const spot = ROBOT_SPOTS[spotIndex];
+  const stopAssistant = () => {
+    setActive(false);
+    setPaused(false);
+    activeRef.current = false;
+    pausedRef.current = false;
+    busyRef.current = false;
+    stopAllAudioAndMic();
+    setExpression("idle");
+  };
+
+  useEffect(() => {
+    return () => {
+      stopAllAudioAndMic();
+    };
+  }, [stopAllAudioAndMic]);
+
+  const spot = ROAM_SPOTS[spotIndex];
 
   return (
     <>
-      {/* Floating Robot-Faced Icon (Always visible on ALL pages) */}
-      {!open && (
-        <button
-          onClick={() => {
-            setOpen(true);
-            setExpression("happy");
-          }}
-          style={{ bottom: `${spot.bottom}px`, right: `${spot.right}px` }}
-          className="fixed z-50 flex items-center gap-2 p-2 rounded-full bg-[var(--bg-surface)] border border-blue-500/50 shadow-2xl shadow-blue-900/50 hover:scale-105 transition-all duration-700 cursor-pointer"
-          aria-label="Open TechBot Voice AI Assistant"
-          title="Open TechBot AI Assistant"
-        >
-          <RobotFaceSvg expression="idle" size={44} />
-        </button>
-      )}
-
-      {/* Active Walking Robot & Compact Voice Dock */}
-      {open && (
-        <div className="fixed bottom-4 right-4 z-50 w-[340px] max-w-[calc(100vw-2rem)] tw-surface rounded-2xl border border-blue-500/40 shadow-2xl flex flex-col overflow-hidden">
-          {/* Header with Live Animated Expressive Robot */}
-          <div className="flex items-center justify-between px-3.5 py-2.5 bg-gradient-to-r from-blue-600/15 to-cyan-500/10 border-b border-[var(--border-subtle)]">
-            <div className="flex items-center gap-2.5">
-              <div
-                onClick={walkToNextSpot}
-                title="Click to make TechBot move"
-                className="cursor-pointer transition-transform duration-500"
-              >
-                <RobotFaceSvg expression={expression} size={38} />
-              </div>
-              <div>
-                <div className="text-xs font-bold tw-text-primary leading-tight">
-                  TechBot <span className="text-cyan-400 font-mono text-[10px]">VOICE AI</span>
-                </div>
-                <div className="text-[10px] tw-text-muted capitalize">
-                  {listening ? "Listening…" : busy ? "Thinking…" : expression}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setVoiceEnabled((v) => !v)}
-                className="p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary cursor-pointer"
-                title={voiceEnabled ? "Mute voice output" : "Unmute voice output"}
-              >
-                {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                onClick={() => {
-                  setContinuous(false);
-                  setOpen(false);
-                  try {
-                    recognitionRef.current?.stop();
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary cursor-pointer"
-                aria-label="Minimize TechBot"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Messages */}
-          <div className="p-3 space-y-2 max-h-64 overflow-y-auto text-xs bg-[var(--bg-canvas)]/60">
-            {messages.map((m, i) => (
-              <div
-                key={i}
-                className={`p-2.5 rounded-xl leading-relaxed ${
-                  m.role === "user"
-                    ? "bg-blue-600/20 border border-blue-500/30 ml-6 tw-text-primary"
-                    : "bg-[var(--bg-surface)] border border-[var(--border-subtle)] mr-4 tw-text-primary"
-                }`}
-              >
-                {m.content}
-              </div>
-            ))}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Input + Continuous Voice Button */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendMessage(input);
-            }}
-            className="p-2.5 border-t border-[var(--border-subtle)] flex items-center gap-2 bg-[var(--bg-surface)]"
-          >
+      {/* Sleek Top Voice Control Bar (ONLY shown when assistant is active — NO chat box!) */}
+      {active && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2 rounded-full bg-[#0b1220]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl shadow-cyan-950/60 max-w-[92vw]">
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              paused
+                ? "bg-amber-400"
+                : expression === "listening"
+                  ? "bg-emerald-400 animate-ping"
+                  : expression === "talking"
+                    ? "bg-cyan-400 animate-pulse"
+                    : "bg-blue-400 animate-pulse"
+            }`}
+          />
+          <span className="text-xs font-medium text-slate-100 truncate max-w-[46vw] sm:max-w-[340px]">
+            {statusText}
+          </span>
+          <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-slate-700/80">
             <button
-              type="button"
-              onClick={toggleVoiceMode}
-              className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
-                continuous || listening
-                  ? "bg-emerald-500/20 border-emerald-500 text-emerald-400 animate-pulse"
-                  : "bg-[var(--bg-canvas)] border-[var(--border-subtle)] tw-text-secondary hover:text-blue-400"
-              }`}
-              title={continuous ? "Stop continuous voice chat" : "Start continuous voice chat"}
+              onClick={togglePause}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 transition cursor-pointer"
+              title={paused ? "Resume listening" : "Pause listening"}
+              aria-label={paused ? "Resume listening" : "Pause listening"}
             >
-              {continuous || listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              {paused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
             </button>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask or command in any language…"
-              className="flex-1 min-w-0 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl px-3 py-1.5 text-xs tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60"
-            />
             <button
-              type="submit"
-              disabled={busy || !input.trim()}
-              className="p-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 cursor-pointer shrink-0"
-              aria-label="Send message"
+              onClick={() => setMuted((m) => !m)}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 transition cursor-pointer"
+              title={muted ? "Unmute robot voice" : "Mute robot voice"}
+              aria-label={muted ? "Unmute robot voice" : "Mute robot voice"}
             >
-              <Send className="w-3.5 h-3.5" />
+              {muted ? <VolumeX className="w-3.5 h-3.5 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-400" />}
             </button>
-          </form>
+            <button
+              onClick={stopAssistant}
+              className="p-1.5 rounded-full hover:bg-rose-500/20 text-rose-400 transition cursor-pointer"
+              title="Stop assistant"
+              aria-label="Stop assistant"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+            </button>
+          </div>
         </div>
       )}
+
+      {/* Floating Robot Icon (OFF) OR Free-Roaming Animated Mini Robot (ON) */}
+      <button
+        onClick={() => (active ? walkToNextSpot() : activateAssistant())}
+        style={{ bottom: `${spot.bottom}px`, right: `${spot.right}px` }}
+        className={`fixed z-50 rounded-full transition-all duration-700 ease-in-out cursor-pointer ${
+          active
+            ? "p-1 bg-transparent hover:scale-110"
+            : "p-2 bg-[var(--bg-surface)] border border-blue-500/50 shadow-2xl shadow-blue-900/50 hover:scale-105"
+        }`}
+        aria-label={active ? "Move TechBot assistant" : "Start TechBot voice assistant"}
+        title={active ? "TechBot is active — click to move" : "Tap to start TechBot voice assistant"}
+      >
+        <MiniRobotSvg expression={active ? expression : "idle"} size={active ? 68 : 44} />
+      </button>
     </>
   );
 }
