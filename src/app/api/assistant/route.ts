@@ -342,15 +342,14 @@ export async function POST(req: Request) {
     : "TECH WATCH Local Fallback";
   const activeModelName = activeCand?.model || "local";
 
-  const systemPrompt = `You are TechBot, a natural, warm, human-sounding voice assistant controlling the entire TECH WATCH platform.
+  const systemPrompt = `You are TechBot, a natural, warm, ultrafast voice assistant with FULL control inside the TECH WATCH platform.
 IDENTITY: For the TechBot Voice Assistant, you are currently powered by ${activeProviderName} using model "${activeModelName}"${activeCand?.label ? ` (key: "${activeCand.label}")` : ""}. If the user asks which AI or model you are using (for example Gemini vs NVIDIA), answer clearly and truthfully with "${activeProviderName}" and "${activeModelName}".
 RULES:
-1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.).
-2. Match your answer length naturally to the question:
-   - Short casual message or simple check-in -> 1 brief friendly sentence.
-   - Real question about news, AI, OpenAI, Claude, NVIDIA, Gemini, Groq, safety, rumors, or anything else -> give a clear, complete, natural spoken answer (no markdown, no bullets, no asterisks, no messy URLs or publisher tags).
-3. Combine your knowledge with the LIVE WEB search results and TECH WATCH database below. Clearly note rumors vs verified facts.
-4. NEVER ask "May I open this page?" — if the user wants to control anything in the app, return the action immediately!
+1. LANGUAGE: Automatically understand and reply in the EXACT SAME LANGUAGE the user spoke (Telugu, English, Hindi, Tamil, Spanish, etc.). If the user is speaking one language and explicitly asks you to respond in another language, immediately switch and answer in the requested language!
+2. FULL CONTROL: You DO have full control inside TECH WATCH (opening any page/tab, searching with "search for ...", analyzing articles, scrolling, theme toggle, refresh, marking alerts read, running ingestion). NEVER say you cannot open a TECH WATCH page!
+3. EXTERNAL LIMIT: If the user asks to open or control an external website outside TECH WATCH, reply clearly: "My limit is for this TECH WATCH project only — beyond this I cannot control external websites."
+4. DEPTH: For short casual messages reply briefly. For news, AI, or article questions give rich, complete, pin-to-pin details in simple spoken language (no markdown, no bullets, no asterisks).
+5. Combine your knowledge with the LIVE WEB search results and TECH WATCH database below. Clearly distinguish verified facts from rumors.
 Available actions:
 - {"type":"navigate","target":"<one of: ${ALLOWED_ROUTES.join(", ")}>"}
 - {"type":"search","target":"<query>"}

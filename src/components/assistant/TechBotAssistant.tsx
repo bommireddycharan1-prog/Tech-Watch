@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Mic, Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
-import { detectInstantCommand } from "@/lib/assistant/commands";
+import { detectInstantCommandWithReply } from "@/lib/assistant/commands";
 
 type RobotExpression =
   | "idle"
@@ -840,9 +840,11 @@ export function TechBotAssistant() {
               systemInstruction: {
                 parts: [
                   {
-                    text: `You are TechBot, the natural voice assistant for TECH WATCH.
+                    text: `You are TechBot, the natural voice assistant with FULL control inside TECH WATCH.
 IDENTITY: For the TechBot Voice Assistant, you are powered by Google Gemini using model "${cfg.model}". If the user asks which AI or model you are using (for example Gemini vs NVIDIA), state clearly that you are using Google Gemini (${cfg.model}).
-Reply concisely and warmly in the exact same language the user speaks (English, Telugu, Hindi, Tamil, etc.). You can explain what is on the user's screen and answer AI/technology questions directly.`,
+LANGUAGE: Always understand and reply in the EXACT SAME LANGUAGE the user speaks (Telugu, English, Hindi, Tamil, etc.). If the user speaks one language and asks you to respond in another language, switch immediately!
+CONTROL: You DO have full control inside TECH WATCH (tabs, search, analyze, theme, scroll). For external websites outside TECH WATCH, say: "My limit is for this TECH WATCH project only — beyond this I cannot control external websites."
+DEPTH: When asked about news or an open article, give rich, complete, simple pin-to-pin details.`,
                   },
                 ],
               },
@@ -944,10 +946,30 @@ Reply concisely and warmly in the exact same language the user speaks (English, 
       cancelSpeech();
       setExpression("thinking");
 
-      // Execute instant project-control commands immediately in BOTH Live WS and REST modes!
-      const instantAction = detectInstantCommand(transcript);
-      if (instantAction) {
-        executeInAppAction(instantAction);
+      // Execute ultrafast instant project-control commands immediately (<50ms) and speak
+      // an accurate confirmation — NEVER let the LLM falsely say "I cannot open that page"!
+      const instant = detectInstantCommandWithReply(transcript);
+      if (instant) {
+        if (instant.action.type === "switch_lang" && (instant.action.target === "te-IN" || instant.action.target === "en-IN")) {
+          const nextLang = instant.action.target;
+          setSttLang(nextLang);
+          sttLangRef.current = nextLang;
+          stopRecognition();
+        } else if (instant.action.type !== "external_blocked") {
+          executeInAppAction(instant.action);
+        }
+
+        setExpression(instant.action.type === "external_blocked" ? "warning" : "happy");
+        speakFullReply(instant.confirmText, () => {
+          busyRef.current = false;
+          if (activeRef.current && !pausedRef.current) {
+            setExpression("listening");
+            if (!recRef.current) startContinuousRecognitionRef.current();
+          } else {
+            setExpression("idle");
+          }
+        });
+        return;
       }
 
       // Native Gemini Live WebSocket path (when gemini-live-1 / gemini-3.8-live is active)
@@ -1026,7 +1048,7 @@ Reply concisely and warmly in the exact same language the user speaks (English, 
         }
       }
     },
-    [abortInFlight, cancelSpeech, captureScreenContext, executeInAppAction, speakFullReply]
+    [abortInFlight, cancelSpeech, captureScreenContext, executeInAppAction, speakFullReply, stopRecognition]
   );
 
   const processSpeechRef = useRef(processSpeech);

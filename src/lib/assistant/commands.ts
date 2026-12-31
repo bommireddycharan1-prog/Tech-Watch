@@ -9,93 +9,169 @@ export interface AssistantAction {
     | "ingest"
     | "mark_notifications_read"
     | "click_text"
+    | "switch_lang"
+    | "external_blocked"
     | "none";
   target?: string;
 }
 
-const PAGE_ALIASES: Array<{ path: string; patterns: RegExp[] }> = [
-  { path: "/", patterns: [/\b(home|overview|dashboard|main page)\b/i] },
-  { path: "/ai-centre", patterns: [/\b(ai\s*models?|ai\s*cent(er|re)|models? page)\b/i] },
-  { path: "/news", patterns: [/\b(news|articles?|tech news|headlines?)\b/i] },
-  { path: "/products", patterns: [/\b(products?|launches?|product tracker)\b/i] },
-  { path: "/developers", patterns: [/\b(developers?|developer hub|github|repos?|repositories)\b/i] },
-  { path: "/companies", patterns: [/\b(compan(y|ies)|openai page|anthropic page|nvidia page)\b/i] },
-  { path: "/future-radar", patterns: [/\b(future radar|emerging|trends?)\b/i] },
-  { path: "/knowledge-graph", patterns: [/\b(knowledge graph|relationship map|graph)\b/i] },
-  { path: "/evolution", patterns: [/\b(evolution|evolution tracker|changes? tracker|history tracker)\b/i] },
-  { path: "/risk-radar", patterns: [/\b(risk radar|risks?|security|vulnerabilit(y|ies)|cves?)\b/i] },
-  { path: "/opportunities", patterns: [/\b(opportunit(y|ies)|ideas?)\b/i] },
-  { path: "/research", patterns: [/\b(research engine|research page|research tab)\b/i] },
-  { path: "/agents", patterns: [/\b(agents?|research agents?)\b/i] },
-  { path: "/watchlists", patterns: [/\b(watchlists?|saved|bookmarks?)\b/i] },
-  { path: "/notifications", patterns: [/\b(notifications?|alerts?)\b/i] },
-  { path: "/search", patterns: [/\b(search page|global search)\b/i] },
-  { path: "/settings", patterns: [/\b(settings?|preferences?|api keys?)\b/i] },
-  { path: "/admin", patterns: [/\b(admin|admin console|system health)\b/i] },
+export interface InstantCommandResult {
+  action: AssistantAction;
+  /** Spoken immediately in <50ms so TechBot never falsely claims "I cannot do that". */
+  confirmText: string;
+}
+
+const PAGE_ALIASES: Array<{ path: string; label: string; patterns: RegExp[] }> = [
+  { path: "/", label: "Overview Dashboard", patterns: [/\b(home|overview|dashboard|main page)\b/i] },
+  { path: "/ai-centre", label: "AI Models", patterns: [/\b(ai\s*models?|ai\s*cent(er|re)|models? page)\b/i] },
+  { path: "/news", label: "Tech News", patterns: [/\b(news|articles?|tech news|headlines?)\b/i] },
+  { path: "/products", label: "Products", patterns: [/\b(products?|launches?|product tracker)\b/i] },
+  { path: "/developers", label: "Developer Hub", patterns: [/\b(developers?|developer hub|github|repos?|repositories)\b/i] },
+  { path: "/companies", label: "Companies", patterns: [/\b(compan(y|ies)|openai page|anthropic page|nvidia page)\b/i] },
+  { path: "/future-radar", label: "Future Radar", patterns: [/\b(future radar|emerging|trends?)\b/i] },
+  { path: "/knowledge-graph", label: "Relationship Map", patterns: [/\b(knowledge graph|relationship map|graph)\b/i] },
+  { path: "/evolution", label: "Evolution Tracker", patterns: [/\b(evolution|evolution tracker|changes? tracker|history tracker)\b/i] },
+  { path: "/risk-radar", label: "Risk Radar", patterns: [/\b(risk radar|risks?|security|vulnerabilit(y|ies)|cves?)\b/i] },
+  { path: "/opportunities", label: "Opportunities", patterns: [/\b(opportunit(y|ies)|ideas?)\b/i] },
+  { path: "/research", label: "Research Engine", patterns: [/\b(research engine|research page|research tab)\b/i] },
+  { path: "/agents", label: "Research Agents", patterns: [/\b(agents?|research agents?)\b/i] },
+  { path: "/watchlists", label: "Watchlists", patterns: [/\b(watchlists?|saved|bookmarks?)\b/i] },
+  { path: "/notifications", label: "Alerts", patterns: [/\b(notifications?|alerts?)\b/i] },
+  { path: "/search", label: "Global Search", patterns: [/\b(search page|global search)\b/i] },
+  { path: "/settings", label: "Settings", patterns: [/\b(settings?|preferences?|api keys?)\b/i] },
+  { path: "/admin", label: "Admin Console", patterns: [/\b(admin|admin console|system health)\b/i] },
 ];
 
+const EXTERNAL_SITE_RE =
+  /\b(open|go\s+to|launch|visit)\s+(youtube|google|instagram|facebook|twitter|x\.com|reddit|whatsapp|amazon|flipkart|netflix|spotify|linkedin|chatgpt|claude\.ai|https?:\/\/\S+|[a-z0-9-]+\.(com|org|net|io|in))\b/i;
+
 /**
- * Deterministic instant project-control parser.
- * Ensures commands like "open news", "search for OpenAI", "analyze this",
- * "dark mode", "scroll down", and "go back" execute immediately in BOTH
- * Gemini Live WebSocket mode and REST mode.
+ * Deterministic ultrafast project-control parser returning BOTH the action
+ * and an accurate spoken confirmation.
  */
-export function detectInstantCommand(raw: string): AssistantAction | null {
+export function detectInstantCommandWithReply(raw: string): InstantCommandResult | null {
   const text = raw.trim();
   if (!text) return null;
 
-  // Theme switches
-  if (/\b(dark\s*(mode|theme)|switch to dark)\b/i.test(text)) {
-    return { type: "theme", target: "dark" };
+  // Explicit voice-driven language switches (no manual button tap required)
+  if (/\b(speak|talk|reply|respond|answer|listen)\s+in\s+telugu\b/i.test(text) || /^in\s+telugu$/i.test(text)) {
+    return {
+      action: { type: "switch_lang", target: "te-IN" },
+      confirmText: "సరే, ఇకపై తెలుగులో మాట్లాడతాను.",
+    };
   }
-  if (/\b(light\s*(mode|theme)|switch to light)\b/i.test(text)) {
-    return { type: "theme", target: "light" };
-  }
-
-  // Scrolling
-  if (/\bscroll\s*(to\s*the\s*)?top\b/i.test(text)) return { type: "scroll", target: "top" };
-  if (/\bscroll\s*(to\s*the\s*)?bottom\b/i.test(text)) return { type: "scroll", target: "bottom" };
-  if (/\bscroll\s*up\b/i.test(text)) return { type: "scroll", target: "up" };
-  if (/\bscroll\s*down\b/i.test(text)) return { type: "scroll", target: "down" };
-
-  // Browser history & refresh
-  if (/\b(go\s*back|previous\s*page)\b/i.test(text)) return { type: "history", target: "back" };
-  if (/\b(go\s*forward|next\s*page)\b/i.test(text)) return { type: "history", target: "forward" };
-  if (/\b(refresh|reload)\s*(this|the)?\s*(page|screen)?\b/i.test(text)) return { type: "refresh" };
-
-  // Notifications & ingestion
-  if (/\bmark\s*(all\s*)?(alerts?|notifications?)\s*(as\s*)?read\b/i.test(text)) {
-    return { type: "mark_notifications_read" };
-  }
-  if (/\b(run|start)\s*(live\s*)?ingestion\b/i.test(text)) {
-    return { type: "ingest" };
+  if (/\b(speak|talk|reply|respond|answer|listen)\s+in\s+english\b/i.test(text) || /^in\s+english$/i.test(text)) {
+    return {
+      action: { type: "switch_lang", target: "en-IN" },
+      confirmText: "Okay, I will respond in English now.",
+    };
   }
 
-  // Search for <topic>
-  const searchMatch = text.match(/\b(?:search(?:\s+for)?|find(?:\s+news\s+about)?|look\s+up)\s+(.{2,80})/i);
-  if (searchMatch?.[1] && !/^(page|tab)$/i.test(searchMatch[1].trim())) {
-    const cleaned = searchMatch[1]
+  // Constant keyword: "search for <anything>"
+  const searchForMatch = text.match(/\bsearch\s+for\s+(.{1,120})/i);
+  if (searchForMatch?.[1]) {
+    const query = searchForMatch[1]
       .replace(/\b(in\s+the\s+search\s+bar|in\s+this\s+project|please|now)\b/gi, "")
       .replace(/[.?!]+$/, "")
       .trim();
-    if (cleaned.length >= 2) {
-      return { type: "search", target: cleaned };
+    if (query.length >= 1) {
+      return {
+        action: { type: "search", target: query },
+        confirmText: `Searching for ${query}.`,
+      };
     }
   }
 
-  // Trigger article analysis button when user asks to analyze current article
-  if (/\b(analyze|analyse)\s+(this|the\s+article|it|that|this\s+news)\b/i.test(text) || /^run\s+analysis$/i.test(text)) {
-    return { type: "click_text", target: "Run Analysis" };
+  // Secondary search phrasing
+  const searchMatch = text.match(/\b(?:find(?:\s+news\s+about)?|look\s+up)\s+(.{2,100})/i);
+  if (searchMatch?.[1] && !/^(page|tab)$/i.test(searchMatch[1].trim())) {
+    const query = searchMatch[1]
+      .replace(/\b(in\s+the\s+search\s+bar|in\s+this\s+project|please|now)\b/gi, "")
+      .replace(/[.?!]+$/, "")
+      .trim();
+    if (query.length >= 2) {
+      return {
+        action: { type: "search", target: query },
+        confirmText: `Searching for ${query}.`,
+      };
+    }
+  }
+
+  // Block external websites politely with exact scope message
+  if (EXTERNAL_SITE_RE.test(text) && !/\bgithub\b/i.test(text)) {
+    return {
+      action: { type: "external_blocked" },
+      confirmText: "My limit is for this TECH WATCH project only. Beyond this project, I cannot control or open external websites.",
+    };
+  }
+
+  // Theme switches
+  if (/\b(dark\s*(mode|theme)|switch to dark)\b/i.test(text)) {
+    return { action: { type: "theme", target: "dark" }, confirmText: "Switched to dark mode." };
+  }
+  if (/\b(light\s*(mode|theme)|switch to light)\b/i.test(text)) {
+    return { action: { type: "theme", target: "light" }, confirmText: "Switched to light mode." };
+  }
+
+  // Scrolling
+  if (/\bscroll\s*(to\s*the\s*)?top\b/i.test(text)) {
+    return { action: { type: "scroll", target: "top" }, confirmText: "Scrolling to top." };
+  }
+  if (/\bscroll\s*(to\s*the\s*)?bottom\b/i.test(text)) {
+    return { action: { type: "scroll", target: "bottom" }, confirmText: "Scrolling to bottom." };
+  }
+  if (/\bscroll\s*up\b/i.test(text)) {
+    return { action: { type: "scroll", target: "up" }, confirmText: "Scrolling up." };
+  }
+  if (/\bscroll\s*down\b/i.test(text)) {
+    return { action: { type: "scroll", target: "down" }, confirmText: "Scrolling down." };
+  }
+
+  // Browser history & refresh
+  if (/\b(go\s*back|previous\s*page)\b/i.test(text)) {
+    return { action: { type: "history", target: "back" }, confirmText: "Going back." };
+  }
+  if (/\b(go\s*forward|next\s*page)\b/i.test(text)) {
+    return { action: { type: "history", target: "forward" }, confirmText: "Going forward." };
+  }
+  if (/\b(refresh|reload)\s*(this|the)?\s*(page|screen)?\b/i.test(text)) {
+    return { action: { type: "refresh" }, confirmText: "Refreshing page." };
+  }
+
+  // Notifications & ingestion
+  if (/\bmark\s*(all\s*)?(alerts?|notifications?)\s*(as\s*)?read\b/i.test(text)) {
+    return {
+      action: { type: "mark_notifications_read" },
+      confirmText: "Marked all notifications as read.",
+    };
+  }
+  if (/\b(run|start)\s*(live\s*)?ingestion\b/i.test(text)) {
+    return { action: { type: "ingest" }, confirmText: "Running live ingestion now." };
+  }
+
+  // Trigger article analysis button quickly
+  if (/\b(analyze|analyse)\s+(this|the\s+article|it|that|this\s+news)\b/i.test(text) || /^(analyze|run\s+analysis)$/i.test(text)) {
+    return {
+      action: { type: "click_text", target: "Run Analysis" },
+      confirmText: "Analyzing this article now.",
+    };
   }
 
   // Open / navigate to any project tab/page
   if (/\b(open|go\s+to|show|navigate\s+to|take\s+me\s+to|switch\s+to)\b/i.test(text)) {
     for (const entry of PAGE_ALIASES) {
       if (entry.patterns.some((p) => p.test(text))) {
-        return { type: "navigate", target: entry.path };
+        return {
+          action: { type: "navigate", target: entry.path },
+          confirmText: `Opening ${entry.label}.`,
+        };
       }
     }
   }
 
   return null;
+}
+
+export function detectInstantCommand(raw: string): AssistantAction | null {
+  return detectInstantCommandWithReply(raw)?.action || null;
 }

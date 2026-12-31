@@ -1,10 +1,11 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ExternalLink, Globe, Search } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, Skeleton } from "@/components/ui/primitives";
+import { ExternalLink, Globe, Search, Sparkles, Square, Volume2 } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Input, Modal, PageHeader, Select, Skeleton } from "@/components/ui/primitives";
+import { useApp } from "@/components/providers/AppProviders";
 
 interface SearchResults {
   articles?: Array<{ id: string; title: string; sourceName: string; canonicalUrl: string }>;
@@ -16,7 +17,59 @@ interface SearchResults {
   risks?: Array<{ id: string; title: string; severity: string; advisoryUrl: string | null }>;
 }
 
+interface LiveResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+  source: string;
+}
+
+interface LiveAnalysis {
+  method: string;
+  provider: string;
+  model: string | null;
+  summary: string;
+  implications?: string;
+  keyPoints: string[];
+  whatChanged: string;
+  whyItMatters: string;
+  whoIsAffected: string;
+  whatsNext: string;
+  opportunities: string;
+  glossary: Array<{ term: string; explanation: string }>;
+  confidenceNote: string;
+}
+
+function SpeakBtn({
+  id,
+  activeId,
+  onToggle,
+  label,
+}: {
+  id: string;
+  activeId: string | null;
+  onToggle: (id: string) => void;
+  label?: string;
+}) {
+  const playing = activeId === id;
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(id)}
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
+        playing
+          ? "bg-cyan-500/20 text-cyan-400 border-cyan-500/40"
+          : "tw-text-muted border-[var(--border-subtle)] hover:tw-text-primary hover:border-blue-500/40"
+      }`}
+    >
+      {playing ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3.5 h-3.5" />}
+      {label ? <span>{playing ? "Stop" : label}</span> : null}
+    </button>
+  );
+}
+
 function SearchContent() {
+  const { toast } = useApp();
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("q") || "");
   const [type, setType] = useState("ALL");
@@ -24,8 +77,69 @@ function SearchContent() {
   const [total, setTotal] = useState(0);
   const [liveFallback, setLiveFallback] = useState(false);
   const [liveSearchProvider, setLiveSearchProvider] = useState<string | null>(null);
-  const [liveResults, setLiveResults] = useState<Array<{ title: string; url: string; snippet: string; source: string }>>([]);
+  const [liveResults, setLiveResults] = useState<LiveResultItem[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const [selectedLive, setSelectedLive] = useState<LiveResultItem | null>(null);
+  const [analyzingLive, setAnalyzingLive] = useState(false);
+  const [liveAnalysis, setLiveAnalysis] = useState<LiveAnalysis | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const speechGenRef = useRef(0);
+
+  const stopSpeaking = useCallback(() => {
+    speechGenRef.current++;
+    setSpeakingId(null);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const speakText = useCallback(
+    (id: string, text: string) => {
+      if (speakingId === id) {
+        stopSpeaking();
+        return;
+      }
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      const clean = text.replace(/\s+/g, " ").trim();
+      if (!clean) return;
+      stopSpeaking();
+      const myGen = ++speechGenRef.current;
+      setSpeakingId(id);
+
+      const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+      const chunks: string[] = [];
+      let cur = "";
+      for (const s of sentences) {
+        const t = s.trim();
+        if (!t) continue;
+        if ((cur + " " + t).trim().length <= 190) cur = (cur + " " + t).trim();
+        else {
+          if (cur) chunks.push(cur);
+          cur = t;
+        }
+      }
+      if (cur) chunks.push(cur);
+
+      let idx = 0;
+      const playNext = () => {
+        if (myGen !== speechGenRef.current) return;
+        if (idx >= chunks.length) {
+          setSpeakingId(null);
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+        utter.rate = 1.03;
+        utter.onend = playNext;
+        utter.onerror = playNext;
+        window.speechSynthesis.speak(utter);
+      };
+      playNext();
+    },
+    [speakingId, stopSpeaking]
+  );
+
+  useEffect(() => () => stopSpeaking(), [stopSpeaking]);
 
   const runSearch = useCallback(async (q: string, t: string) => {
     if (!q.trim()) {
@@ -58,6 +172,28 @@ function SearchContent() {
       runSearch(initial, type);
     }
   }, [searchParams, type, runSearch]);
+
+  const handleAnalyzeLive = async (item: LiveResultItem) => {
+    stopSpeaking();
+    setSelectedLive(item);
+    setLiveAnalysis(null);
+    setAnalyzingLive(true);
+    try {
+      const res = await fetch("/api/search/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(item),
+      });
+      if (!res.ok) {
+        toast({ type: "error", title: "Could not analyze this result" });
+        return;
+      }
+      const data = (await res.json()) as LiveAnalysis;
+      setLiveAnalysis(data);
+    } finally {
+      setAnalyzingLive(false);
+    }
+  };
 
   const Section = ({
     title,
@@ -143,8 +279,8 @@ function SearchContent() {
             </h3>
             <ul className="divide-y divide-[var(--border-subtle)]">
               {liveResults.map((item, idx) => (
-                <li key={`${item.url}-${idx}`} className="py-3 space-y-1">
-                  <div className="flex items-start justify-between gap-3">
+                <li key={`${item.url}-${idx}`} className="py-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <a
                       href={item.url}
                       target="_blank"
@@ -154,7 +290,12 @@ function SearchContent() {
                       <span>{item.title}</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
                     </a>
-                    <Badge tone="cyan">{item.source}</Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge tone="cyan">{item.source}</Badge>
+                      <Button variant="ghost" size="sm" onClick={() => handleAnalyzeLive(item)}>
+                        <Sparkles className="w-3.5 h-3.5" /> Analyze
+                      </Button>
+                    </div>
                   </div>
                   {item.snippet && (
                     <p className="text-xs tw-text-secondary leading-relaxed">{item.snippet}</p>
@@ -203,6 +344,94 @@ function SearchContent() {
           />
         </div>
       ) : null}
+
+      {/* Live Web Result Analysis Modal */}
+      <Modal
+        open={Boolean(selectedLive)}
+        onClose={() => { stopSpeaking(); setSelectedLive(null); }}
+        title="TinyFish Web Analysis"
+        size="lg"
+      >
+        {selectedLive && (
+          <div className="space-y-4">
+            <h3 className="text-base font-bold tw-text-primary leading-snug">{selectedLive.title}</h3>
+            <a
+              href={selectedLive.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs text-cyan-400 hover:underline"
+            >
+              Open original source ({selectedLive.source}) <ExternalLink className="w-3 h-3" />
+            </a>
+
+            {analyzingLive ? (
+              <div className="space-y-2 py-4">
+                <Skeleton className="h-16" />
+                <Skeleton className="h-24" />
+              </div>
+            ) : liveAnalysis ? (
+              <div className="space-y-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Badge tone={liveAnalysis.method === "AI" ? "emerald" : "amber"}>
+                    {liveAnalysis.method === "AI"
+                      ? `AI Analysis · ${liveAnalysis.provider}${liveAnalysis.model ? ` (${liveAnalysis.model})` : ""}`
+                      : "Source Extract (AI Fallback)"}
+                  </Badge>
+                  <SpeakBtn
+                    id="full"
+                    activeId={speakingId}
+                    onToggle={(id) =>
+                      speakText(
+                        id,
+                        [
+                          liveAnalysis.summary,
+                          liveAnalysis.implications || "",
+                          liveAnalysis.keyPoints.join(". "),
+                          liveAnalysis.whyItMatters,
+                          liveAnalysis.whatsNext,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                      )
+                    }
+                    label="Listen All"
+                  />
+                </div>
+                {liveAnalysis.summary && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold tw-text-primary">Simple Summary</p>
+                      <SpeakBtn id="summary" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.summary)} />
+                    </div>
+                    <p className="text-sm tw-text-secondary leading-relaxed">{liveAnalysis.summary}</p>
+                  </div>
+                )}
+                {liveAnalysis.implications && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold tw-text-primary">Detailed Breakdown</p>
+                      <SpeakBtn id="details" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.implications || "")} />
+                    </div>
+                    <p className="text-sm tw-text-secondary leading-relaxed whitespace-pre-line">{liveAnalysis.implications}</p>
+                  </div>
+                )}
+                {liveAnalysis.keyPoints.length > 0 && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold tw-text-primary">Key Points</p>
+                      <SpeakBtn id="kp" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.keyPoints.join(". "))} />
+                    </div>
+                    <ul className="list-disc pl-5 text-xs sm:text-sm tw-text-secondary space-y-1">
+                      {liveAnalysis.keyPoints.map((pt, i) => <li key={i}>{pt}</li>)}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-[11px] tw-text-muted italic">{liveAnalysis.confidenceNote}</p>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

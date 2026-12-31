@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectInstantCommand } from "../../src/lib/assistant/commands";
+import { detectInstantCommand, detectInstantCommandWithReply } from "../../src/lib/assistant/commands";
 
 describe("TechBot instant project-control commands", () => {
   it("opens every requested project tab/page immediately", () => {
@@ -45,6 +45,22 @@ describe("TechBot instant project-control commands", () => {
       type: "mark_notifications_read",
     });
     expect(detectInstantCommand("run live ingestion")).toEqual({ type: "ingest" });
+  });
+
+  it("handles voice language switches and blocks external websites with clear limit message", () => {
+    const te = detectInstantCommandWithReply("respond in Telugu");
+    expect(te?.action).toEqual({ type: "switch_lang", target: "te-IN" });
+    const en = detectInstantCommandWithReply("speak in English");
+    expect(en?.action).toEqual({ type: "switch_lang", target: "en-IN" });
+    const ext = detectInstantCommandWithReply("open YouTube");
+    expect(ext?.action.type).toBe("external_blocked");
+    expect(ext?.confirmText.toLowerCase()).toContain("project only");
+  });
+
+  it("returns crisp confirmation text for dashboard navigation", () => {
+    const res = detectInstantCommandWithReply("open dashboard");
+    expect(res?.action).toEqual({ type: "navigate", target: "/" });
+    expect(res?.confirmText).toBe("Opening Overview Dashboard.");
   });
 
   it("returns null for normal conversational questions so AI responds naturally", () => {
