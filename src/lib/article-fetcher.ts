@@ -35,7 +35,7 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-export async function fetchArticlePageText(rawUrl: string, maxChars = 7500): Promise<string> {
+export async function fetchArticlePageText(rawUrl: string, maxChars = 28000): Promise<string> {
   if (!rawUrl) return "";
 
   let parsed: URL;

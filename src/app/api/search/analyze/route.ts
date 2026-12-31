@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   }
 
   const d = parsed.data;
-  const fetched = await fetchArticlePageText(d.url, 7500);
+  const fetched = await fetchArticlePageText(d.url, 28000);
   const fullContent = fetched.length > (d.snippet?.length || 0) ? fetched : d.snippet || d.title;
 
   const result = await analyzeArticleWithFallback({

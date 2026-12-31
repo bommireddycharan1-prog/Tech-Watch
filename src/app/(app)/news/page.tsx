@@ -244,10 +244,9 @@ export default function NewsPage() {
         title: analysis.method === "AI" ? "AI Analysis Complete" : "Source Extract Ready",
         message:
           analysis.method === "AI"
-            ? `Analyzed by ${analysis.provider} (${analysis.model || "default"})`
+            ? `Analyzed live by ${analysis.provider} (${analysis.model || "default"})`
             : analysis.confidenceNote || "AI provider unavailable; extracted directly from source text.",
       });
-      load();
     } finally {
       setAnalyzing(false);
     }

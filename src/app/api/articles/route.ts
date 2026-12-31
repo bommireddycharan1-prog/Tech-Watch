@@ -65,13 +65,7 @@ export async function GET(req: Request) {
         ...a,
         tags: safeJsonParse<string[]>(a.tags, []),
         entities: safeJsonParse<string[]>(a.entitiesJson, []),
-        latestAnalysis: a.analyses[0]
-          ? {
-              ...a.analyses[0],
-              keyPoints: safeJsonParse<string[]>(a.analyses[0].keyPointsJson, []),
-              glossary: safeJsonParse(a.analyses[0].glossaryJson, []),
-            }
-          : null,
+        latestAnalysis: null,
       })),
       total,
       page,

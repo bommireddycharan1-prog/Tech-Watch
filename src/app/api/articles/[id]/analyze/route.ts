@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db";
 import { analyzeArticleWithFallback } from "@/lib/ai";
 import { fetchArticlePageText } from "@/lib/article-fetcher";
 import { jsonError, verifyOrigin } from "@/lib/security";
-import { safeJsonParse } from "@/lib/utils";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(
   req: Request,
@@ -14,7 +15,16 @@ export async function POST(
 
   const article = await prisma.article.findUnique({
     where: { id },
-    include: { analyses: { orderBy: { createdAt: "desc" }, take: 1 } },
+    select: {
+      id: true,
+      title: true,
+      summary: true,
+      content: true,
+      sourceName: true,
+      canonicalUrl: true,
+      publishedAt: true,
+      categoryId: true,
+    },
   });
   if (!article) return jsonError("Article not found", 404);
 
@@ -27,56 +37,24 @@ export async function POST(
       })
     : [];
 
-  // If the stored content is missing or just a short RSS/HN stub, fetch the real linked webpage
-  let fullContent = article.content || "";
-  if (fullContent.trim().length < 400 && article.canonicalUrl) {
-    const fetched = await fetchArticlePageText(article.canonicalUrl, 7500);
-    if (fetched.length > fullContent.length) {
-      fullContent = fetched;
-      // Cache the real extracted text so future re-analyzes are instant
-      await prisma.article
-        .update({ where: { id: article.id }, data: { content: fullContent } })
-        .catch(() => {});
-    }
-  }
+  // Always fetch the FULL linked webpage live (ephemeral — NOT stored in database)
+  const fetched = article.canonicalUrl
+    ? await fetchArticlePageText(article.canonicalUrl, 28000)
+    : "";
+  const fullContent = fetched.length > (article.content?.length || 0)
+    ? fetched
+    : article.content || article.summary;
 
   const result = await analyzeArticleWithFallback({
     title: article.title,
     summary: article.summary,
-    content: fullContent || article.summary,
+    content: fullContent,
     sourceName: article.sourceName,
     url: article.canonicalUrl,
     publishedAt: article.publishedAt.toISOString().slice(0, 10),
     relatedTitles: related.map((r) => r.title),
   });
 
-  const saved = await prisma.aIAnalysis.create({
-    data: {
-      articleId: article.id,
-      method: result.method,
-      provider: result.provider,
-      model: result.model,
-      summary: result.summary,
-      keyPointsJson: JSON.stringify(result.keyPoints),
-      whatChanged: result.whatChanged,
-      whyItMatters: result.whyItMatters,
-      whoIsAffected: result.whoIsAffected,
-      whatsNext: result.whatsNext,
-      glossaryJson: JSON.stringify(result.glossary),
-      opportunities: result.opportunities,
-      implications: result.implications,
-      confidenceNote: result.confidenceNote,
-    },
-  });
-
-  await prisma.article.update({
-    where: { id: article.id },
-    data: { aiStatus: result.method === "AI" ? "ANALYZED" : "DETERMINISTIC" },
-  });
-
-  return NextResponse.json({
-    ...saved,
-    keyPoints: safeJsonParse<string[]>(saved.keyPointsJson, []),
-    glossary: safeJsonParse(saved.glossaryJson, []),
-  });
+  // Return live ephemeral analysis directly without persisting to database
+  return NextResponse.json(result);
 }

@@ -55,8 +55,8 @@ const ROAM_SPOTS = [
 // Silence window after you stop speaking before sending your complete turn
 const TURN_SILENCE_MS = 1050;
 // Sustained echo-cancelled voice energy threshold while robot is talking to trigger Dot-style barge-in
-const BARGE_IN_RMS_THRESHOLD = 0.055;
-const BARGE_IN_HOLD_MS = 220;
+const BARGE_IN_RMS_THRESHOLD = 0.042;
+const BARGE_IN_HOLD_MS = 180;
 // Ignore repeated identical transcripts inside this window (prevents TV/room audio loops)
 const DEDUP_WINDOW_MS = 4500;
 
@@ -515,7 +515,7 @@ export function TechBotAssistant() {
 
     const dialog = document.querySelector("[role='dialog']");
     if (dialog) {
-      const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 2200);
+      const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 4000);
       if (dialogText) parts.push(`OPEN MODAL: ${dialogText}`);
     }
 
@@ -534,7 +534,7 @@ export function TechBotAssistant() {
       .slice(0, 1400);
     if (mainText) parts.push(`VISIBLE CONTENT: ${mainText}`);
 
-    return parts.join("\n").slice(0, 2900);
+    return parts.join("\n").slice(0, 4600);
   }, []);
 
   const flushTurn = useCallback(() => {
@@ -953,6 +953,16 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
       // an accurate confirmation — NEVER let the LLM falsely say "I cannot open that page"!
       const instant = detectInstantCommandWithReply(transcript);
       if (instant) {
+        if (instant.action.type === "stop_speaking") {
+          abortInFlight();
+          cancelSpeech();
+          busyRef.current = false;
+          setExpression("listening");
+          if (activeRef.current && !pausedRef.current && !recRef.current) {
+            startContinuousRecognitionRef.current();
+          }
+          return;
+        }
         if (instant.action.type === "switch_lang" && (instant.action.target === "te-IN" || instant.action.target === "en-IN")) {
           const nextLang = instant.action.target;
           setSttLang(nextLang);

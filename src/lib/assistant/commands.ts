@@ -10,6 +10,7 @@ export interface AssistantAction {
     | "mark_notifications_read"
     | "click_text"
     | "switch_lang"
+    | "stop_speaking"
     | "external_blocked"
     | "none";
   target?: string;
@@ -67,6 +68,14 @@ const EXTERNAL_SITE_RE =
 export function detectInstantCommandWithReply(raw: string): InstantCommandResult | null {
   const text = raw.trim();
   if (!text) return null;
+
+  // Immediate stop-talking interrupt command -> switch straight to listening
+  if (/^(stop|stop\s+talking|stop\s+speaking|wait|quiet|hold\s+on|be\s+quiet)[.!?]*$/i.test(text)) {
+    return {
+      action: { type: "stop_speaking" },
+      confirmText: "",
+    };
+  }
 
   // Explicit voice-driven language switches (no manual button tap required)
   if (/\b(speak|talk|reply|respond|answer|listen)\s+in\s+telugu\b/i.test(text) || /^in\s+telugu$/i.test(text)) {

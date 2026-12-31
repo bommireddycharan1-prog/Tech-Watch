@@ -67,15 +67,16 @@ export async function analyzeArticleWithFallback(
   // Try strict routed key (if configured in Settings) or the multi-key failover pool
   const poolResult = await generateWithKeyPool({
     purpose: "article_analysis",
-    system: `You are a concise, clear technology analyst for TECH WATCH.
-Use ONLY evidence from the provided article. Write in SIMPLE, EVERYDAY ENGLISH with complete details so the user understands everything without opening the source link.
+    system: `You are a clear, helpful technology explainer (like ChatGPT).
+Read the ENTIRE article provided below and explain EVERYTHING simply and completely in plain, everyday English so the user never needs to open the original link. Never invent facts outside the text.
 Return ONLY valid JSON:
-{"summary":"2-3 simple sentences","implications":"2-4 short paragraphs with full step-by-step details","keyPoints":["5-6 clear points"],"whatChanged":"before vs after","whyItMatters":"plain impact","whoIsAffected":"specific groups","whatsNext":"what to watch next","opportunities":"practical takeaways","glossary":[{"term":"","explanation":""}],"confidenceNote":"1 short note"}`,
+{"summary":"Clear 2-4 sentence plain-English overview","implications":"Complete step-by-step simple explanation in short readable paragraphs covering ALL key details, numbers, arguments, and examples from the article","keyPoints":["6-10 clear, specific bullet points covering the full article"],"whatChanged":"Before vs after in simple words","whyItMatters":"Why this matters in real life","whoIsAffected":"Specific users, developers, or companies affected","whatsNext":"What happens next or what to watch","opportunities":"Practical takeaways or ideas","glossary":[{"term":"technical term","explanation":"simple meaning"}],"confidenceNote":"1 short sentence"}`,
     user: `Title: ${input.title}
 Source: ${input.sourceName}
 Published: ${input.publishedAt}
 Summary: ${input.summary}
-Content: ${(input.content || "").slice(0, 4500)}`,
+Full Article Content:
+${(input.content || "").slice(0, 24000)}`,
     jsonMode: true,
   });
 
