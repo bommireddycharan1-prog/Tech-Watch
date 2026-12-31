@@ -62,9 +62,12 @@ const DEDUP_WINDOW_MS = 4500;
 
 const TELUGU_SCRIPT_RE = /[\u0C00-\u0C7F]/;
 
-function isMobileAndroid(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /android/i.test(navigator.userAgent);
+function isMobileDevice(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (/android|iphone|ipad|ipod|mobile|tablet/i.test(navigator.userAgent)) return true;
+  if (typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 1) return true;
+  if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) return true;
+  return false;
 }
 
 function splitIntoSpeechChunks(text: string): string[] {
@@ -240,6 +243,8 @@ export function TechBotAssistant() {
   const liveTurnAbortedRef = useRef(false);
   const bargeInCooldownUntilRef = useRef(0);
   const liveFallbackNotifiedRef = useRef(false);
+  const recStartedAtRef = useRef(0);
+  const quickEndCountRef = useRef(0);
 
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
@@ -395,7 +400,7 @@ export function TechBotAssistant() {
 
   // Dot-style barge-in: real-time hardware-AEC Voice Activity Detection while TechBot speaks (desktop)
   const startBargeInVad = useCallback(() => {
-    if (isMobileAndroid()) return;
+    if (isMobileDevice()) return;
     stopVad();
     const analyser = analyserRef.current;
     if (!analyser) return;
@@ -442,28 +447,21 @@ export function TechBotAssistant() {
   }, [abortInFlight, cancelSpeech, stopVad]);
 
   const acquireMicAccess = useCallback(async (): Promise<boolean> => {
-    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    if (typeof window === "undefined") {
       return true;
     }
 
-    // Android forbids Chrome getUserMedia + Google SpeechRecognition simultaneously.
-    // Request permission once and immediately release the raw track on Android.
-    if (isMobileAndroid()) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-        return true;
-      } catch {
-        setPaused(true);
-        pausedRef.current = true;
-        setExpression("warning");
-        toast({
-          type: "warning",
-          title: "Microphone permission needed",
-          message: "Allow Microphone in browser settings, then tap Mic.",
-        });
-        return false;
-      }
+    // CRITICAL FIX FOR ANDROID/MOBILE:
+    // Calling getUserMedia() even briefly on Android locks AudioFlinger and causes
+    // "Speech Recognition and Synthesis from Google cannot record now as Chrome is recording".
+    // On mobile/touch devices, let SpeechRecognition handle OS mic permission natively!
+    if (isMobileDevice()) {
+      releaseMicStream();
+      return true;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return true;
     }
 
     // Desktop: keep a single hardware echo-cancelled stream alive for true voice barge-in
@@ -507,7 +505,7 @@ export function TechBotAssistant() {
       });
       return false;
     }
-  }, [startBargeInVad, toast]);
+  }, [releaseMicStream, startBargeInVad, toast]);
 
   const captureScreenContext = useCallback((): string => {
     if (typeof document === "undefined") return "";
@@ -624,22 +622,36 @@ export function TechBotAssistant() {
 
     rec.onend = () => {
       recRef.current = null;
+      const livedMs = Date.now() - recStartedAtRef.current;
       const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
       if (pending && !busyRef.current && !speakingRef.current && activeRef.current && !pausedRef.current) {
         flushTurn();
       }
       if (activeRef.current && !pausedRef.current && !speakingRef.current) {
+        // Back off smoothly on mobile / rapid exits to stop blinking & OS chime flicker
+        if (livedMs < 1400) {
+          quickEndCountRef.current = Math.min(quickEndCountRef.current + 1, 5);
+        } else {
+          quickEndCountRef.current = 0;
+        }
+        const mobile = isMobileDevice();
+        const delayMs = mobile
+          ? Math.min(3500, 1100 + quickEndCountRef.current * 450)
+          : Math.min(1800, 420 + quickEndCountRef.current * 250);
+
+        if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
         restartTimerRef.current = setTimeout(() => {
           if (activeRef.current && !pausedRef.current && !speakingRef.current && !recRef.current) {
             startContinuousRecognition();
           }
-        }, 420);
+        }, delayMs);
       }
     };
 
     recRef.current = rec;
+    recStartedAtRef.current = Date.now();
     if (!speakingRef.current && !busyRef.current) {
-      setExpression("listening");
+      setExpression((prev) => (prev === "listening" ? prev : "listening"));
     }
     try {
       rec.start();
