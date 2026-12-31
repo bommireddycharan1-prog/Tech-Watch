@@ -42,6 +42,21 @@ const PAGE_ALIASES: Array<{ path: string; label: string; patterns: RegExp[] }> =
   { path: "/admin", label: "Admin Console", patterns: [/\b(admin|admin console|system health)\b/i] },
 ];
 
+const COMPANY_ALIASES: Array<{ slug: string; name: string; pattern: RegExp }> = [
+  { slug: "openai", name: "OpenAI", pattern: /\bopen\s*ai\b/i },
+  { slug: "anthropic", name: "Anthropic (Claude)", pattern: /\b(anthropic|claude)\b/i },
+  { slug: "google", name: "Google", pattern: /\b(google|deepmind)\b/i },
+  { slug: "nvidia", name: "NVIDIA", pattern: /\bnvidia\b/i },
+  { slug: "microsoft", name: "Microsoft", pattern: /\bmicrosoft\b/i },
+  { slug: "meta", name: "Meta", pattern: /\bmeta\b/i },
+  { slug: "apple", name: "Apple", pattern: /\bapple\b/i },
+  { slug: "amazon", name: "Amazon", pattern: /\b(amazon|aws)\b/i },
+  { slug: "deepseek", name: "DeepSeek", pattern: /\bdeepseek\b/i },
+  { slug: "cloudflare", name: "Cloudflare", pattern: /\bcloudflare\b/i },
+  { slug: "huggingface", name: "Hugging Face", pattern: /\bhugging\s*face\b/i },
+  { slug: "groq", name: "Groq", pattern: /\bgroq\b/i },
+];
+
 const EXTERNAL_SITE_RE =
   /\b(open|go\s+to|launch|visit)\s+(youtube|google|instagram|facebook|twitter|x\.com|reddit|whatsapp|amazon|flipkart|netflix|spotify|linkedin|chatgpt|claude\.ai|https?:\/\/\S+|[a-z0-9-]+\.(com|org|net|io|in))\b/i;
 
@@ -157,13 +172,42 @@ export function detectInstantCommandWithReply(raw: string): InstantCommandResult
     };
   }
 
-  // Open / navigate to any project tab/page
-  if (/\b(open|go\s+to|show|navigate\s+to|take\s+me\s+to|switch\s+to)\b/i.test(text)) {
+  // STRICT RULE: "open <anything>" opens the matching page, company, or search inside TECH WATCH
+  const openMatch = text.match(/^(?:please\s+)?(?:open|go\s+to|show|navigate\s+to|take\s+me\s+to|switch\s+to)\s+(.{1,120})/i);
+  const inlineOpenMatch = text.match(/\b(?:open|go\s+to|show|navigate\s+to|take\s+me\s+to|switch\s+to)\b/i);
+
+  if (inlineOpenMatch) {
+    // 1. Check all project pages first
     for (const entry of PAGE_ALIASES) {
       if (entry.patterns.some((p) => p.test(text))) {
         return {
           action: { type: "navigate", target: entry.path },
           confirmText: `Opening ${entry.label}.`,
+        };
+      }
+    }
+
+    // 2. Check tracked AI companies (e.g. "open OpenAI", "open NVIDIA", "open Groq")
+    if (openMatch?.[1]) {
+      const targetPhrase = openMatch[1].replace(/[.?!]+$/, "").trim();
+      for (const comp of COMPANY_ALIASES) {
+        if (comp.pattern.test(targetPhrase)) {
+          return {
+            action: { type: "navigate", target: `/companies/${comp.slug}` },
+            confirmText: `Opening ${comp.name}.`,
+          };
+        }
+      }
+
+      // 3. Fallback strict rule: "open <anything else inside project>" searches & opens it in TECH WATCH!
+      const cleaned = targetPhrase
+        .replace(/\b(tab|page|section|please|now|in\s+this\s+project|in\s+tech\s*watch)\b/gi, "")
+        .replace(/[.?!]+$/, "")
+        .trim();
+      if (cleaned.length >= 2 && !/^(it|that|this)$/i.test(cleaned)) {
+        return {
+          action: { type: "search", target: cleaned },
+          confirmText: `Opening results for ${cleaned}.`,
         };
       }
     }

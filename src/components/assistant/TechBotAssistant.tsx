@@ -325,11 +325,8 @@ export function TechBotAssistant() {
     loudSinceRef.current = null;
     stopLiveAudio();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.pause();
-      } catch {
-        // ignore
-      }
+      // Do NOT call speechSynthesis.pause() before cancel() — Chrome/Android can
+      // stay permanently stuck in a paused state and silence all future replies.
       window.speechSynthesis.cancel();
     }
   }, [stopLiveAudio]);
@@ -674,6 +671,12 @@ export function TechBotAssistant() {
     const isTeluguReply = TELUGU_SCRIPT_RE.test(text);
     const myGen = ++speechGenRef.current;
     window.speechSynthesis.cancel();
+    // Always resume in case the browser previously paused speechSynthesis internally
+    try {
+      window.speechSynthesis.resume();
+    } catch {
+      // ignore
+    }
     speakingRef.current = true;
     setExpression("talking");
 

@@ -57,6 +57,25 @@ describe("TechBot instant project-control commands", () => {
     expect(ext?.confirmText.toLowerCase()).toContain("project only");
   });
 
+  it("enforces strict open <anything> rule inside TECH WATCH (pages, companies, fallback search)", () => {
+    expect(detectInstantCommandWithReply("open OpenAI")).toEqual({
+      action: { type: "navigate", target: "/companies/openai" },
+      confirmText: "Opening OpenAI.",
+    });
+    expect(detectInstantCommandWithReply("open NVIDIA")).toEqual({
+      action: { type: "navigate", target: "/companies/nvidia" },
+      confirmText: "Opening NVIDIA.",
+    });
+    expect(detectInstantCommandWithReply("open Groq")).toEqual({
+      action: { type: "navigate", target: "/companies/groq" },
+      confirmText: "Opening Groq.",
+    });
+    expect(detectInstantCommandWithReply("open quantum chips")).toEqual({
+      action: { type: "search", target: "quantum chips" },
+      confirmText: "Opening results for quantum chips.",
+    });
+  });
+
   it("returns crisp confirmation text for dashboard navigation", () => {
     const res = detectInstantCommandWithReply("open dashboard");
     expect(res?.action).toEqual({ type: "navigate", target: "/" });
