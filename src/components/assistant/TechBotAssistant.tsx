@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Mic, Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
+import { detectInstantCommand } from "@/lib/assistant/commands";
 
 type RobotExpression =
   | "idle"
@@ -236,6 +237,7 @@ export function TechBotAssistant() {
   const livePlayHeadRef = useRef(0);
   const liveSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const liveTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveTurnAbortedRef = useRef(false);
   const bargeInCooldownUntilRef = useRef(0);
   const liveFallbackNotifiedRef = useRef(false);
 
@@ -279,19 +281,24 @@ export function TechBotAssistant() {
   }, []);
 
   const stopLiveAudio = useCallback(() => {
+    liveTurnAbortedRef.current = true;
     if (liveTurnTimerRef.current) {
       clearTimeout(liveTurnTimerRef.current);
       liveTurnTimerRef.current = null;
     }
     for (const src of liveSourcesRef.current) {
       try {
-        src.stop();
+        src.stop(0);
+        src.disconnect();
       } catch {
         // ignore
       }
     }
     liveSourcesRef.current = [];
     livePlayHeadRef.current = 0;
+    if (liveAudioCtxRef.current && liveAudioCtxRef.current.state === "running") {
+      liveAudioCtxRef.current.suspend().catch(() => {});
+    }
   }, []);
 
   const closeLiveWs = useCallback(() => {
@@ -318,6 +325,11 @@ export function TechBotAssistant() {
     loudSinceRef.current = null;
     stopLiveAudio();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.pause();
+      } catch {
+        // ignore
+      }
       window.speechSynthesis.cancel();
     }
   }, [stopLiveAudio]);
@@ -506,7 +518,7 @@ export function TechBotAssistant() {
 
     const dialog = document.querySelector("[role='dialog']");
     if (dialog) {
-      const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 1000);
+      const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 2200);
       if (dialogText) parts.push(`OPEN MODAL: ${dialogText}`);
     }
 
@@ -525,7 +537,7 @@ export function TechBotAssistant() {
       .slice(0, 1400);
     if (mainText) parts.push(`VISIBLE CONTENT: ${mainText}`);
 
-    return parts.join("\n").slice(0, 2200);
+    return parts.join("\n").slice(0, 2900);
   }, []);
 
   const flushTurn = useCallback(() => {
@@ -765,7 +777,7 @@ export function TechBotAssistant() {
   );
 
   const playLivePcmChunk = useCallback((b64: string) => {
-    if (mutedRef.current || typeof window === "undefined") return;
+    if (liveTurnAbortedRef.current || mutedRef.current || typeof window === "undefined") return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -869,13 +881,20 @@ Reply concisely and warmly in the exact same language the user speaks (English, 
           }
 
           const parts = msg.serverContent?.modelTurn?.parts || [];
-          for (const p of parts) {
-            if (p.inlineData?.data && p.inlineData.mimeType?.includes("audio")) {
-              playLivePcmChunk(p.inlineData.data);
+          if (!liveTurnAbortedRef.current) {
+            for (const p of parts) {
+              if (p.inlineData?.data && p.inlineData.mimeType?.includes("audio")) {
+                playLivePcmChunk(p.inlineData.data);
+              }
             }
           }
 
           if (msg.serverContent?.turnComplete) {
+            if (liveTurnAbortedRef.current) {
+              speakingRef.current = false;
+              busyRef.current = false;
+              return;
+            }
             const ctx = liveAudioCtxRef.current;
             const waitMs = ctx ? Math.max(150, (livePlayHeadRef.current - ctx.currentTime) * 1000 + 180) : 200;
             if (liveTurnTimerRef.current) clearTimeout(liveTurnTimerRef.current);
@@ -925,12 +944,22 @@ Reply concisely and warmly in the exact same language the user speaks (English, 
       cancelSpeech();
       setExpression("thinking");
 
+      // Execute instant project-control commands immediately in BOTH Live WS and REST modes!
+      const instantAction = detectInstantCommand(transcript);
+      if (instantAction) {
+        executeInAppAction(instantAction);
+      }
+
       // Native Gemini Live WebSocket path (when gemini-live-1 / gemini-3.8-live is active)
       if (liveWsRef.current && liveReadyRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
         try {
+          liveTurnAbortedRef.current = false;
+          if (liveAudioCtxRef.current && liveAudioCtxRef.current.state === "suspended") {
+            liveAudioCtxRef.current.resume().catch(() => {});
+          }
           const screen = captureScreenContext();
           const textTurn = screen
-            ? `User is currently on ${pathnameRef.current}.\nScreen context:\n${screen.slice(0, 1200)}\n\nUser said: ${transcript}`
+            ? `User is currently on ${pathnameRef.current}.\nScreen context:\n${screen.slice(0, 2200)}\n\nUser said: ${transcript}`
             : transcript;
           liveWsRef.current.send(
             JSON.stringify({

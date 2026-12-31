@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { liveWebSearch } from "@/lib/tinyfish";
 
 export const dynamic = "force-dynamic";
 
@@ -90,9 +91,28 @@ export async function GET(req: Request) {
     }).catch(() => {});
   }
 
+  let liveFallback = false;
+  let liveSearchProvider: string | null = null;
+  let liveResults: Array<{ title: string; url: string; snippet: string; source: string }> = [];
+
+  if (total === 0 && q.length >= 2) {
+    const webSearch = await liveWebSearch(q).catch(() => ({
+      provider: "none",
+      results: [] as Array<{ title: string; url: string; snippet: string; source: string }>,
+    }));
+    if (webSearch.results.length > 0) {
+      liveFallback = true;
+      liveSearchProvider = webSearch.provider;
+      liveResults = webSearch.results;
+    }
+  }
+
   return NextResponse.json({
     query: q,
     total,
     results: { articles, models, companies, products, repositories, papers, risks },
+    liveFallback,
+    liveSearchProvider,
+    liveResults,
   });
 }

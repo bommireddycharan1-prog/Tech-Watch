@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ExternalLink, Search } from "lucide-react";
+import { ExternalLink, Globe, Search } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, Skeleton } from "@/components/ui/primitives";
 
 interface SearchResults {
@@ -22,10 +22,19 @@ function SearchContent() {
   const [type, setType] = useState("ALL");
   const [results, setResults] = useState<SearchResults>({});
   const [total, setTotal] = useState(0);
+  const [liveFallback, setLiveFallback] = useState(false);
+  const [liveSearchProvider, setLiveSearchProvider] = useState<string | null>(null);
+  const [liveResults, setLiveResults] = useState<Array<{ title: string; url: string; snippet: string; source: string }>>([]);
   const [loading, setLoading] = useState(false);
 
   const runSearch = useCallback(async (q: string, t: string) => {
-    if (!q.trim()) { setResults({}); setTotal(0); return; }
+    if (!q.trim()) {
+      setResults({});
+      setTotal(0);
+      setLiveFallback(false);
+      setLiveResults([]);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&type=${t}`, { cache: "no-store" });
@@ -33,6 +42,9 @@ function SearchContent() {
         const data = await res.json();
         setResults(data.results || {});
         setTotal(data.total || 0);
+        setLiveFallback(Boolean(data.liveFallback));
+        setLiveSearchProvider(data.liveSearchProvider || null);
+        setLiveResults(data.liveResults || []);
       }
     } finally {
       setLoading(false);
@@ -116,6 +128,42 @@ function SearchContent() {
 
       {loading ? (
         <Skeleton className="h-64" />
+      ) : query && total === 0 && liveFallback && liveResults.length > 0 ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-3 text-xs sm:text-sm tw-text-primary">
+            <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>
+              <strong>No results found here</strong> for &ldquo;{query}&rdquo; — so I used{" "}
+              <strong>{liveSearchProvider === "tinyfish" ? "TinyFish" : "TinyFish live web search"}</strong> to respond.
+            </span>
+          </div>
+          <Card className="p-5 space-y-3">
+            <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-400">
+              Live Web Results ({liveResults.length})
+            </h3>
+            <ul className="divide-y divide-[var(--border-subtle)]">
+              {liveResults.map((item, idx) => (
+                <li key={`${item.url}-${idx}`} className="py-3 space-y-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-semibold tw-text-primary hover:text-cyan-400 inline-flex items-center gap-1.5"
+                    >
+                      <span>{item.title}</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                    </a>
+                    <Badge tone="cyan">{item.source}</Badge>
+                  </div>
+                  {item.snippet && (
+                    <p className="text-xs tw-text-secondary leading-relaxed">{item.snippet}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
       ) : query && total === 0 ? (
         <EmptyState
           icon={<Search className="w-6 h-6" />}
