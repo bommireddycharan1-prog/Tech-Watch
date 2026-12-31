@@ -287,8 +287,19 @@ export async function generateWithKeyPool(params: {
     try {
       let text = "";
       if (cand.provider === "gemini") {
+        // Live-only WebSocket models (e.g. gemini-live-1, gemini-3.8-live, gemini-2.0-flash-live-001)
+        // cannot be invoked on REST generateContent; fall back to fast REST Gemini models on the SAME key.
+        const isLiveOnly = /-live\b|live-/i.test(cand.model);
         const modelChoices = Array.from(
-          new Set([cand.model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"])
+          new Set(
+            [
+              ...(isLiveOnly ? [] : [cand.model]),
+              "gemini-2.5-flash",
+              "gemini-2.0-flash",
+              "gemini-2.5-flash-lite",
+              "gemini-1.5-flash",
+            ]
+          )
         );
         let lastErr = "";
         for (const modelName of modelChoices) {
@@ -297,19 +308,35 @@ export async function generateWithKeyPool(params: {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: `${params.system}\n\n${params.user}` }] }],
+              systemInstruction: { parts: [{ text: params.system }] },
+              contents: [{ role: "user", parts: [{ text: params.user }] }],
               generationConfig: {
                 temperature: params.jsonMode ? 0.2 : 0.45,
-                maxOutputTokens: 2048,
+                maxOutputTokens: 4096,
               },
             }),
-            signal: AbortSignal.timeout(25_000),
+            signal: AbortSignal.timeout(30_000),
           });
           if (res.ok) {
             const data = (await res.json()) as {
-              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+              candidates?: Array<{
+                content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+                finishReason?: string;
+              }>;
+              promptFeedback?: { blockReason?: string };
             };
-            text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+            const parts = data.candidates?.[0]?.content?.parts || [];
+            text = parts
+              .filter((p) => typeof p.text === "string" && !p.thought)
+              .map((p) => p.text)
+              .join("")
+              .trim();
+            if (!text && parts.length > 0) {
+              text = parts
+                .map((p) => p.text || "")
+                .join("")
+                .trim();
+            }
             if (text) {
               if (!cand.isEnv) {
                 await prisma.aIKeyConfig
@@ -324,8 +351,10 @@ export async function generateWithKeyPool(params: {
                 strictRouted,
               };
             }
+            lastErr = `Gemini ${modelName} returned empty (${data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "no text"})`;
           } else {
-            lastErr = `Gemini ${modelName} HTTP ${res.status}`;
+            const errBody = await res.text().catch(() => "");
+            lastErr = `Gemini ${modelName} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`;
             if (res.status === 401 || res.status === 403) break;
           }
         }
@@ -394,7 +423,14 @@ export async function generateWithKeyPool(params: {
           .catch(() => {});
       }
       if (strictRouted) {
-        return null;
+        return {
+          text: "",
+          provider: cand.provider,
+          model: cand.model,
+          label: cand.label,
+          strictRouted: true,
+          error: msg.slice(0, 220),
+        };
       }
     }
   }

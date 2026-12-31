@@ -367,6 +367,18 @@ Return ONLY valid JSON:
     jsonMode: false,
   });
 
+  if (llm?.strictRouted && !llm.text && llm.error) {
+    return NextResponse.json({
+      reply: `Your selected ${llm.provider.toUpperCase()} key (${llm.label}) returned an error: ${cleanForSpeech(llm.error)}. Please check that key or model in Settings.`,
+      expression: "warning",
+      action: { type: "none" },
+      provider: llm.provider,
+      model: llm.model,
+      searchProvider: webSearch.provider,
+      sources: [],
+    });
+  }
+
   if (llm?.text) {
     try {
       const cleaned = llm.text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
@@ -414,6 +426,8 @@ Return ONLY valid JSON:
         expression: validExpr,
         action: safeAction,
         provider: llm.provider,
+        model: llm.model,
+        label: llm.label,
         searchProvider: webSearch.provider,
         sources: [],
       });

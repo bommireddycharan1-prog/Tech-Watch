@@ -67,18 +67,35 @@ export async function analyzeArticleWithFallback(
   // Try strict routed key (if configured in Settings) or the multi-key failover pool
   const poolResult = await generateWithKeyPool({
     purpose: "article_analysis",
-    system: `You are a senior technology intelligence analyst for TECH WATCH.
-Analyze strictly using evidence from the provided article. Never invent benchmarks or pricing.
-Return ONLY valid JSON with keys: summary, keyPoints (string[]), whatChanged, whyItMatters, whoIsAffected, whatsNext, glossary ([{term, explanation}]), opportunities, implications, confidenceNote.`,
+    system: `You are a senior technology intelligence analyst and clear teacher for TECH WATCH.
+Analyze strictly using evidence from the provided article. Never invent benchmarks, prices, or facts not supported by the article.
+Write everything in SIMPLE, CLEAR, EVERYDAY ENGLISH so anyone can understand the complete article without having to open the source link.
+Return ONLY valid JSON with these exact keys:
+- summary: 2-4 simple sentences explaining what this article is about from start to finish.
+- implications: Detailed simple walkthrough (3-5 short paragraphs separated by \\n\\n) explaining EVERY important detail of the article step by step in plain language.
+- keyPoints: string[] of 5-8 clear, specific takeaways covering every important fact in the article.
+- whatChanged: Clear before-vs-after explanation of what is new or changed.
+- whyItMatters: Why this matters in plain words (business, security, developer, or everyday user impact).
+- whoIsAffected: Specific companies, developers, teams, or everyday users affected and how.
+- whatsNext: What is likely to happen next or what to watch for.
+- opportunities: Practical takeaways, actions, or opportunities readers should consider.
+- glossary: [{term, explanation}] explaining every technical term in the article simply.
+- confidenceNote: One sentence noting verification limits.`,
     user: `Title: ${input.title}
 Source: ${input.sourceName}
 Published: ${input.publishedAt}
 URL: ${input.url}
 Summary: ${input.summary}
-Content: ${(input.content || "").slice(0, 4000)}
+Content: ${(input.content || "").slice(0, 8000)}
 Related titles: ${(input.relatedTitles || []).join(" | ")}`,
     jsonMode: true,
   });
+
+  if (poolResult?.strictRouted && !poolResult.text && poolResult.error) {
+    const fallback = buildDeterministicAnalysis(input);
+    fallback.confidenceNote = `Strict routing error on ${poolResult.provider.toUpperCase()} (${poolResult.label}): ${poolResult.error}. No other provider was used.`;
+    return fallback;
+  }
 
   if (poolResult?.text) {
     const parsed = parseJsonFromLLM(poolResult.text);
@@ -148,6 +165,12 @@ export async function answerResearchWithFallback(
     user: `Question: ${question}\n\nCollected Intelligence Records:\n${contextBlock || "No matching records yet."}`,
     jsonMode: false,
   });
+
+  if (poolResult?.strictRouted && !poolResult.text && poolResult.error) {
+    const fallback = buildDeterministicResearchAnswer(question, context);
+    fallback.answer += `\n\n*(Note: Strict routing error on ${poolResult.provider.toUpperCase()} (${poolResult.label}): ${poolResult.error}. No other provider was used.)*`;
+    return fallback;
+  }
 
   if (poolResult?.text) {
     return {

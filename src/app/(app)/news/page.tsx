@@ -1,16 +1,34 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
   ExternalLink,
   Newspaper,
   Search,
   Sparkles,
+  Square,
+  Volume2,
 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Input, Modal, PageHeader, Select, Skeleton } from "@/components/ui/primitives";
 import { formatDate, formatRelativeTime } from "@/lib/utils";
 import { useApp } from "@/components/providers/AppProviders";
+
+interface AnalysisData {
+  method: string;
+  provider: string;
+  model: string | null;
+  summary: string;
+  keyPoints: string[];
+  whatChanged: string | null;
+  whyItMatters: string | null;
+  whoIsAffected: string | null;
+  whatsNext: string | null;
+  opportunities?: string | null;
+  implications?: string | null;
+  glossary: Array<{ term: string; explanation: string }>;
+  confidenceNote: string | null;
+}
 
 interface ArticleItem {
   id: string;
@@ -27,19 +45,37 @@ interface ArticleItem {
   entities: string[];
   category: { slug: string; name: string; color: string | null } | null;
   company: { slug: string; name: string } | null;
-  latestAnalysis: {
-    method: string;
-    provider: string;
-    model: string | null;
-    summary: string;
-    keyPoints: string[];
-    whatChanged: string | null;
-    whyItMatters: string | null;
-    whoIsAffected: string | null;
-    whatsNext: string | null;
-    glossary: Array<{ term: string; explanation: string }>;
-    confidenceNote: string | null;
-  } | null;
+  latestAnalysis: AnalysisData | null;
+}
+
+function SpeakButton({
+  sectionId,
+  speakingId,
+  onToggle,
+  label,
+}: {
+  sectionId: string;
+  speakingId: string | null;
+  onToggle: (id: string) => void;
+  label?: string;
+}) {
+  const isPlaying = speakingId === sectionId;
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(sectionId)}
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
+        isPlaying
+          ? "bg-cyan-500/20 text-cyan-400 border-cyan-500/40"
+          : "tw-text-muted border-[var(--border-subtle)] hover:tw-text-primary hover:border-blue-500/40"
+      }`}
+      title={isPlaying ? "Stop listening" : `Listen${label ? ` to ${label}` : ""}`}
+      aria-label={isPlaying ? "Stop listening" : `Listen${label ? ` to ${label}` : ""}`}
+    >
+      {isPlaying ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3.5 h-3.5" />}
+      {label ? <span>{isPlaying ? "Stop" : label}</span> : null}
+    </button>
+  );
 }
 
 export default function NewsPage() {
@@ -60,6 +96,71 @@ export default function NewsPage() {
 
   const [activeArticle, setActiveArticle] = useState<ArticleItem | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const speechGenRef = useRef(0);
+
+  const stopSpeaking = useCallback(() => {
+    speechGenRef.current++;
+    setSpeakingId(null);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const speakSection = useCallback(
+    (sectionId: string, text: string) => {
+      if (speakingId === sectionId) {
+        stopSpeaking();
+        return;
+      }
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        toast({ type: "warning", title: "Voice playback is not supported in this browser." });
+        return;
+      }
+      const clean = text.replace(/\s+/g, " ").trim();
+      if (!clean) return;
+
+      stopSpeaking();
+      const myGen = ++speechGenRef.current;
+      setSpeakingId(sectionId);
+
+      // Split into short chunks so mobile Chrome never cuts off long explanations
+      const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+      const chunks: string[] = [];
+      let cur = "";
+      for (const s of sentences) {
+        const t = s.trim();
+        if (!t) continue;
+        if ((cur + " " + t).trim().length <= 190) cur = (cur + " " + t).trim();
+        else {
+          if (cur) chunks.push(cur);
+          cur = t;
+        }
+      }
+      if (cur) chunks.push(cur);
+
+      let idx = 0;
+      const playNext = () => {
+        if (myGen !== speechGenRef.current) return;
+        if (idx >= chunks.length) {
+          setSpeakingId(null);
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+        utter.rate = 1.02;
+        utter.pitch = 1.0;
+        utter.onend = playNext;
+        utter.onerror = playNext;
+        window.speechSynthesis.speak(utter);
+      };
+      playNext();
+    },
+    [speakingId, stopSpeaking, toast]
+  );
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, [stopSpeaking]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,8 +194,14 @@ export default function NewsPage() {
   }, [load]);
 
   const openArticle = (art: ArticleItem) => {
+    stopSpeaking();
     setActiveArticle(art);
     fetch(`/api/articles/${art.id}/read`, { method: "POST" }).catch(() => {});
+  };
+
+  const closeModal = () => {
+    stopSpeaking();
+    setActiveArticle(null);
   };
 
   const handleBookmark = async (art: ArticleItem) => {
@@ -118,6 +225,7 @@ export default function NewsPage() {
   };
 
   const handleAnalyze = async (art: ArticleItem) => {
+    stopSpeaking();
     setAnalyzing(true);
     try {
       const res = await fetch(`/api/articles/${art.id}/analyze`, { method: "POST" });
@@ -132,17 +240,35 @@ export default function NewsPage() {
         latestAnalysis: analysis,
       });
       toast({
-        type: "success",
+        type: analysis.method === "AI" ? "success" : "warning",
         title: analysis.method === "AI" ? "AI Analysis Complete" : "Source Extract Ready",
         message:
           analysis.method === "AI"
             ? `Analyzed by ${analysis.provider} (${analysis.model || "default"})`
-            : "AI provider unavailable; extracted directly from source text.",
+            : analysis.confidenceNote || "AI provider unavailable; extracted directly from source text.",
       });
       load();
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const buildFullNarration = (art: ArticleItem, a: AnalysisData) => {
+    const parts = [
+      `Analysis for: ${art.title}.`,
+      a.summary ? `Simple Summary: ${a.summary}` : "",
+      a.implications ? `Detailed Breakdown: ${a.implications}` : "",
+      a.keyPoints.length > 0 ? `Key Points: ${a.keyPoints.join(". ")}` : "",
+      a.whatChanged ? `What Changed: ${a.whatChanged}` : "",
+      a.whyItMatters ? `Why It Matters: ${a.whyItMatters}` : "",
+      a.whoIsAffected ? `Who Is Affected: ${a.whoIsAffected}` : "",
+      a.whatsNext ? `What Happens Next: ${a.whatsNext}` : "",
+      a.opportunities ? `Opportunities and Takeaways: ${a.opportunities}` : "",
+      a.glossary?.length > 0
+        ? `Technical Terms: ${a.glossary.map((g) => `${g.term}: ${g.explanation}`).join(". ")}`
+        : "",
+    ];
+    return parts.filter(Boolean).join(" ");
   };
 
   return (
@@ -289,7 +415,7 @@ export default function NewsPage() {
       {/* Article Intelligence Modal */}
       <Modal
         open={Boolean(activeArticle)}
-        onClose={() => setActiveArticle(null)}
+        onClose={closeModal}
         title="Intelligence Brief & Source View"
         size="lg"
       >
@@ -301,11 +427,19 @@ export default function NewsPage() {
               <Badge tone="neutral">{formatDate(activeArticle.publishedAt)}</Badge>
             </div>
             <h3 className="text-lg font-bold tw-text-primary leading-snug">{activeArticle.title}</h3>
+
             <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-4 space-y-2">
-              <p className="text-[11px] font-mono uppercase tracking-wider tw-text-muted">
-                Original Publisher Statement
-              </p>
-              <p className="text-sm tw-text-secondary">{activeArticle.summary}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-mono uppercase tracking-wider tw-text-muted">
+                  Original Publisher Statement
+                </p>
+                <SpeakButton
+                  sectionId="original"
+                  speakingId={speakingId}
+                  onToggle={(id) => speakSection(id, `${activeArticle.title}. ${activeArticle.summary}`)}
+                />
+              </div>
+              <p className="text-sm tw-text-secondary leading-relaxed">{activeArticle.summary}</p>
               <a
                 href={activeArticle.canonicalUrl}
                 target="_blank"
@@ -317,51 +451,202 @@ export default function NewsPage() {
             </div>
 
             {activeArticle.latestAnalysis ? (
-              <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 space-y-3">
+              <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Badge tone={activeArticle.latestAnalysis.method === "AI" ? "emerald" : "amber"}>
                     {activeArticle.latestAnalysis.method === "AI"
-                      ? `AI Analysis · ${activeArticle.latestAnalysis.provider}`
+                      ? `AI Analysis · ${activeArticle.latestAnalysis.provider}${activeArticle.latestAnalysis.model ? ` (${activeArticle.latestAnalysis.model})` : ""}`
                       : "Source Extract (AI Fallback)"}
                   </Badge>
-                  <Button variant="ghost" size="sm" onClick={() => handleAnalyze(activeArticle)} disabled={analyzing}>
-                    {analyzing ? "Re-running…" : "Refresh"}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <SpeakButton
+                      sectionId="full"
+                      speakingId={speakingId}
+                      onToggle={(id) =>
+                        speakSection(id, buildFullNarration(activeArticle, activeArticle.latestAnalysis!))
+                      }
+                      label="Listen All"
+                    />
+                    <Button variant="ghost" size="sm" onClick={() => handleAnalyze(activeArticle)} disabled={analyzing}>
+                      {analyzing ? "Analyzing…" : "Refresh"}
+                    </Button>
+                  </div>
                 </div>
+
+                {/* Simple Summary */}
+                {activeArticle.latestAnalysis.summary && (
+                  <div className="space-y-1.5 rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold tw-text-primary">Simple Summary</p>
+                      <SpeakButton
+                        sectionId="summary"
+                        speakingId={speakingId}
+                        onToggle={(id) => speakSection(id, activeArticle.latestAnalysis!.summary)}
+                      />
+                    </div>
+                    <p className="text-sm tw-text-secondary leading-relaxed">
+                      {activeArticle.latestAnalysis.summary}
+                    </p>
+                  </div>
+                )}
+
+                {/* Complete Detailed Breakdown */}
+                {activeArticle.latestAnalysis.implications && (
+                  <div className="space-y-1.5 rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold tw-text-primary">Complete Detailed Explanation</p>
+                      <SpeakButton
+                        sectionId="details"
+                        speakingId={speakingId}
+                        onToggle={(id) =>
+                          speakSection(id, activeArticle.latestAnalysis!.implications || "")
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2 text-sm tw-text-secondary leading-relaxed whitespace-pre-line">
+                      {activeArticle.latestAnalysis.implications}
+                    </div>
+                  </div>
+                )}
+
+                {/* Key Points */}
                 {activeArticle.latestAnalysis.keyPoints.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold tw-text-primary mb-1">Key Points</p>
-                    <ul className="list-disc pl-5 space-y-1 text-xs tw-text-secondary">
-                      {activeArticle.latestAnalysis.keyPoints.map((pt, idx) => <li key={idx}>{pt}</li>)}
+                  <div className="space-y-1.5 rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold tw-text-primary">Key Points</p>
+                      <SpeakButton
+                        sectionId="keypoints"
+                        speakingId={speakingId}
+                        onToggle={(id) =>
+                          speakSection(id, activeArticle.latestAnalysis!.keyPoints.join(". "))
+                        }
+                      />
+                    </div>
+                    <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm tw-text-secondary leading-relaxed">
+                      {activeArticle.latestAnalysis.keyPoints.map((pt, idx) => (
+                        <li key={idx}>{pt}</li>
+                      ))}
                     </ul>
                   </div>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <p className="font-semibold tw-text-primary">Why It Matters</p>
-                    <p className="tw-text-secondary mt-0.5">{activeArticle.latestAnalysis.whyItMatters}</p>
-                  </div>
-                  <div>
-                    <p className="font-semibold tw-text-primary">Who Is Affected</p>
-                    <p className="tw-text-secondary mt-0.5">{activeArticle.latestAnalysis.whoIsAffected}</p>
-                  </div>
+
+                {/* What Changed / Why It Matters / Who Is Affected / What's Next */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+                  {activeArticle.latestAnalysis.whatChanged && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold tw-text-primary">What Changed</p>
+                        <SpeakButton
+                          sectionId="changed"
+                          speakingId={speakingId}
+                          onToggle={(id) =>
+                            speakSection(id, activeArticle.latestAnalysis!.whatChanged || "")
+                          }
+                        />
+                      </div>
+                      <p className="tw-text-secondary leading-relaxed">{activeArticle.latestAnalysis.whatChanged}</p>
+                    </div>
+                  )}
+                  {activeArticle.latestAnalysis.whyItMatters && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold tw-text-primary">Why It Matters</p>
+                        <SpeakButton
+                          sectionId="matters"
+                          speakingId={speakingId}
+                          onToggle={(id) =>
+                            speakSection(id, activeArticle.latestAnalysis!.whyItMatters || "")
+                          }
+                        />
+                      </div>
+                      <p className="tw-text-secondary leading-relaxed">{activeArticle.latestAnalysis.whyItMatters}</p>
+                    </div>
+                  )}
+                  {activeArticle.latestAnalysis.whoIsAffected && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold tw-text-primary">Who Is Affected</p>
+                        <SpeakButton
+                          sectionId="affected"
+                          speakingId={speakingId}
+                          onToggle={(id) =>
+                            speakSection(id, activeArticle.latestAnalysis!.whoIsAffected || "")
+                          }
+                        />
+                      </div>
+                      <p className="tw-text-secondary leading-relaxed">{activeArticle.latestAnalysis.whoIsAffected}</p>
+                    </div>
+                  )}
+                  {activeArticle.latestAnalysis.whatsNext && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold tw-text-primary">What Happens Next</p>
+                        <SpeakButton
+                          sectionId="next"
+                          speakingId={speakingId}
+                          onToggle={(id) =>
+                            speakSection(id, activeArticle.latestAnalysis!.whatsNext || "")
+                          }
+                        />
+                      </div>
+                      <p className="tw-text-secondary leading-relaxed">{activeArticle.latestAnalysis.whatsNext}</p>
+                    </div>
+                  )}
                 </div>
+
+                {/* Opportunities */}
+                {activeArticle.latestAnalysis.opportunities && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold tw-text-primary">Opportunities & Practical Takeaways</p>
+                      <SpeakButton
+                        sectionId="opportunities"
+                        speakingId={speakingId}
+                        onToggle={(id) =>
+                          speakSection(id, activeArticle.latestAnalysis!.opportunities || "")
+                        }
+                      />
+                    </div>
+                    <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">
+                      {activeArticle.latestAnalysis.opportunities}
+                    </p>
+                  </div>
+                )}
+
+                {/* Glossary */}
                 {activeArticle.latestAnalysis.glossary?.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold tw-text-primary mb-1">Key Terms</p>
-                    <div className="space-y-1 text-xs tw-text-secondary">
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold tw-text-primary">Technical Terms Explained Simply</p>
+                      <SpeakButton
+                        sectionId="glossary"
+                        speakingId={speakingId}
+                        onToggle={(id) =>
+                          speakSection(
+                            id,
+                            activeArticle.latestAnalysis!.glossary
+                              .map((g) => `${g.term}: ${g.explanation}`)
+                              .join(". ")
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-xs sm:text-sm tw-text-secondary">
                       {activeArticle.latestAnalysis.glossary.map((g, i) => (
-                        <div key={i}><strong className="tw-text-primary">{g.term}:</strong> {g.explanation}</div>
+                        <div key={i}>
+                          <strong className="tw-text-primary">{g.term}:</strong> {g.explanation}
+                        </div>
                       ))}
                     </div>
                   </div>
                 )}
+
                 <p className="text-[11px] tw-text-muted italic">{activeArticle.latestAnalysis.confidenceNote}</p>
               </div>
             ) : (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
                 <div className="text-xs tw-text-secondary">
-                  Generate an evidence-grounded breakdown separating publisher claims from analytical notes.
+                  Generate a complete, simple, step-by-step explanation of the entire article with voice playback for every section.
                 </div>
                 <Button onClick={() => handleAnalyze(activeArticle)} disabled={analyzing} className="whitespace-nowrap shrink-0">
                   <Sparkles className="w-4 h-4" />
