@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Eye, EyeOff, KeyRound, Plus, Route, Save, Star, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Plus, Route, Save, Star, Trash2, X, Zap } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { useApp } from "@/components/providers/AppProviders";
 
@@ -56,7 +56,7 @@ const FALLBACK_PROVIDERS: ProviderDef[] = [
     id: "gemini",
     name: "Google Gemini",
     defaultModel: "gemini-2.5-flash",
-    recommendedModels: ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-pro"],
+    recommendedModels: ["gemini-2.5-flash", "gemini-live-1", "gemini-3.8-live", "gemini-2.0-flash-live-001", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
     needsAccountId: false,
     placeholder: "AIza...",
   },
@@ -66,9 +66,14 @@ const FALLBACK_PROVIDERS: ProviderDef[] = [
     defaultModel: "meta/llama-3.3-70b-instruct",
     recommendedModels: [
       "meta/llama-3.3-70b-instruct",
+      "meta/llama-3.1-405b-instruct",
       "meta/llama-3.1-70b-instruct",
       "nvidia/llama-3.1-nemotron-70b-instruct",
+      "nvidia/llama-3.3-nemotron-super-49b-v1",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
       "deepseek-ai/deepseek-r1",
+      "deepseek-ai/deepseek-v3",
+      "qwen/qwen2.5-72b-instruct",
       "mistralai/mixtral-8x22b-instruct-v0.1",
     ],
     needsAccountId: false,
@@ -135,6 +140,8 @@ export function AIKeysManager() {
   const [drafts, setDrafts] = useState<Record<string, EditableDraft>>({});
   const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [envFallback, setEnvFallback] = useState<{ geminiConfigured: boolean; openaiConfigured: boolean } | null>(null);
 
   const [routing, setRouting] = useState<Record<string, string>>({});
@@ -208,6 +215,25 @@ export function AIKeysManager() {
       d.model !== (k.model || "") ||
       d.accountId !== (k.accountId || "")
     );
+  };
+
+  const handleTestKey = async (k: StoredKey) => {
+    setTestingId(k.id);
+    try {
+      const res = await fetch("/api/settings/ai-keys/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: k.id }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+      const ok = Boolean(data.ok);
+      const message = data.message || data.error || (ok ? "Connected" : "Test failed");
+      setTestResults((prev) => ({ ...prev, [k.id]: { ok, message } }));
+      toast({ type: ok ? "success" : "error", title: ok ? `${k.label} OK` : `${k.label} Failed`, message });
+      load();
+    } finally {
+      setTestingId(null);
+    }
   };
 
   const handleSaveKey = async (k: StoredKey) => {
@@ -498,22 +524,39 @@ export function AIKeysManager() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="text-[11px] tw-text-muted font-mono">
-                    {k.lastError ? (
+                  <div className="text-[11px] tw-text-muted font-mono min-w-0">
+                    {testResults[k.id] ? (
+                      <span className={testResults[k.id].ok ? "text-emerald-400" : "text-rose-400"}>
+                        {testResults[k.id].ok ? "✓ " : "✗ "}
+                        {testResults[k.id].message}
+                      </span>
+                    ) : k.lastError ? (
                       <span className="text-rose-400">Last error: {k.lastError}</span>
                     ) : (
                       <span>Active model: {k.model || def.defaultModel}</span>
                     )}
                   </div>
-                  <Button
-                    size="sm"
-                    variant={dirty ? "primary" : "secondary"}
-                    disabled={!dirty || savingId === k.id}
-                    onClick={() => handleSaveKey(k)}
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    {savingId === k.id ? "Saving…" : dirty ? "Save Changes" : "Saved"}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={testingId === k.id || dirty}
+                      onClick={() => handleTestKey(k)}
+                      title={dirty ? "Save changes first to test" : "Test connection"}
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      {testingId === k.id ? "Testing…" : "Test Key"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={dirty ? "primary" : "secondary"}
+                      disabled={!dirty || savingId === k.id}
+                      onClick={() => handleSaveKey(k)}
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {savingId === k.id ? "Saving…" : dirty ? "Save Changes" : "Saved"}
+                    </Button>
+                  </div>
                 </div>
               </div>
             );

@@ -88,6 +88,27 @@ function splitIntoSpeechChunks(text: string): string[] {
   return chunks;
 }
 
+interface LiveConfig {
+  enabled: boolean;
+  model?: string;
+  label?: string;
+  apiKey?: string;
+  wsUrl?: string;
+}
+
+function base64Pcm16ToFloat32(b64: string): Float32Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const sampleCount = Math.floor(bytes.byteLength / 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    out[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return out;
+}
+
 function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; size?: number }) {
   const eyeColor =
     expression === "listening"
@@ -208,6 +229,13 @@ export function TechBotAssistant() {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortCtrlRef = useRef<AbortController | null>(null);
+  const liveWsRef = useRef<WebSocket | null>(null);
+  const liveReadyRef = useRef(false);
+  const liveModelRef = useRef<string | null>(null);
+  const liveAudioCtxRef = useRef<AudioContext | null>(null);
+  const livePlayHeadRef = useRef(0);
+  const liveSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const liveFallbackNotifiedRef = useRef(false);
 
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
@@ -248,14 +276,45 @@ export function TechBotAssistant() {
     }
   }, []);
 
+  const stopLiveAudio = useCallback(() => {
+    for (const src of liveSourcesRef.current) {
+      try {
+        src.stop();
+      } catch {
+        // ignore
+      }
+    }
+    liveSourcesRef.current = [];
+    livePlayHeadRef.current = 0;
+  }, []);
+
+  const closeLiveWs = useCallback(() => {
+    stopLiveAudio();
+    liveReadyRef.current = false;
+    liveModelRef.current = null;
+    if (liveWsRef.current) {
+      try {
+        liveWsRef.current.close(1000, "stopped");
+      } catch {
+        // ignore
+      }
+      liveWsRef.current = null;
+    }
+    if (liveAudioCtxRef.current) {
+      liveAudioCtxRef.current.close().catch(() => {});
+      liveAudioCtxRef.current = null;
+    }
+  }, [stopLiveAudio]);
+
   const cancelSpeech = useCallback(() => {
     speechGenRef.current++;
     speakingRef.current = false;
     loudSinceRef.current = null;
+    stopLiveAudio();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-  }, []);
+  }, [stopLiveAudio]);
 
   const stopVad = useCallback(() => {
     if (vadRafRef.current !== null) {
@@ -299,9 +358,10 @@ export function TechBotAssistant() {
   const stopAll = useCallback(() => {
     abortInFlight();
     cancelSpeech();
+    closeLiveWs();
     stopRecognition();
     releaseMicStream();
-  }, [abortInFlight, cancelSpeech, stopRecognition, releaseMicStream]);
+  }, [abortInFlight, cancelSpeech, closeLiveWs, stopRecognition, releaseMicStream]);
 
   const walkToNextSpot = useCallback(() => {
     setSpotIndex((prev) => (prev + 1) % ROAM_SPOTS.length);
@@ -718,6 +778,155 @@ export function TechBotAssistant() {
     [clickVisibleElementByText, router, setTheme, walkToNextSpot]
   );
 
+  const playLivePcmChunk = useCallback((b64: string) => {
+    if (mutedRef.current || typeof window === "undefined") return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!liveAudioCtxRef.current) {
+      liveAudioCtxRef.current = new AudioCtx({ sampleRate: 24000 });
+    }
+    const ctx = liveAudioCtxRef.current;
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
+    const pcm = base64Pcm16ToFloat32(b64);
+    if (pcm.length === 0) return;
+
+    const buffer = ctx.createBuffer(1, pcm.length, 24000);
+    buffer.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+
+    const startAt = Math.max(ctx.currentTime + 0.02, livePlayHeadRef.current);
+    livePlayHeadRef.current = startAt + buffer.duration;
+    liveSourcesRef.current.push(src);
+
+    if (!speakingRef.current) {
+      speakingRef.current = true;
+      setExpression("talking");
+      stopRecognition();
+    }
+
+    src.onended = () => {
+      liveSourcesRef.current = liveSourcesRef.current.filter((n) => n !== src);
+    };
+    src.start(startAt);
+  }, [stopRecognition]);
+
+  const connectGeminiLive = useCallback(async (): Promise<boolean> => {
+    if (liveWsRef.current && liveReadyRef.current) return true;
+    try {
+      const res = await fetch("/api/assistant/live-config", { cache: "no-store" });
+      if (!res.ok) return false;
+      const cfg = (await res.json()) as LiveConfig;
+      if (!cfg.enabled || !cfg.apiKey || !cfg.wsUrl || !cfg.model) return false;
+
+      const ws = new WebSocket(`${cfg.wsUrl}?key=${encodeURIComponent(cfg.apiKey)}`);
+      liveWsRef.current = ws;
+      liveModelRef.current = cfg.model;
+
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            setup: {
+              model: `models/${cfg.model}`,
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+              },
+              systemInstruction: {
+                parts: [
+                  {
+                    text: "You are TechBot, the natural voice assistant for TECH WATCH. Reply concisely and warmly in the exact same language the user speaks (English, Telugu, Hindi, Tamil, etc.). You can explain what is on the user's screen and answer AI/technology questions directly.",
+                  },
+                ],
+              },
+            },
+          })
+        );
+      };
+
+      ws.onmessage = async (ev) => {
+        try {
+          const rawText = typeof ev.data === "string" ? ev.data : await (ev.data as Blob).text();
+          const msg = JSON.parse(rawText) as {
+            setupComplete?: unknown;
+            serverContent?: {
+              modelTurn?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+              turnComplete?: boolean;
+              interrupted?: boolean;
+            };
+          };
+
+          if (msg.setupComplete !== undefined) {
+            liveReadyRef.current = true;
+            liveFallbackNotifiedRef.current = false;
+            return;
+          }
+
+          if (msg.serverContent?.interrupted) {
+            stopLiveAudio();
+            speakingRef.current = false;
+            busyRef.current = false;
+            setExpression("listening");
+            if (activeRef.current && !pausedRef.current && !recRef.current) {
+              startContinuousRecognitionRef.current();
+            }
+            return;
+          }
+
+          const parts = msg.serverContent?.modelTurn?.parts || [];
+          for (const p of parts) {
+            if (p.inlineData?.data && p.inlineData.mimeType?.includes("audio")) {
+              playLivePcmChunk(p.inlineData.data);
+            }
+          }
+
+          if (msg.serverContent?.turnComplete) {
+            const ctx = liveAudioCtxRef.current;
+            const waitMs = ctx ? Math.max(150, (livePlayHeadRef.current - ctx.currentTime) * 1000 + 180) : 200;
+            setTimeout(() => {
+              speakingRef.current = false;
+              busyRef.current = false;
+              if (activeRef.current && !pausedRef.current) {
+                setExpression("listening");
+                if (!recRef.current) startContinuousRecognitionRef.current();
+              }
+            }, waitMs);
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      };
+
+      ws.onerror = () => {
+        liveReadyRef.current = false;
+      };
+
+      ws.onclose = (ev) => {
+        liveReadyRef.current = false;
+        liveWsRef.current = null;
+        if (ev.code !== 1000 && !liveFallbackNotifiedRef.current) {
+          liveFallbackNotifiedRef.current = true;
+          toast({
+            type: "warning",
+            title: `${cfg.model} Live WS unavailable`,
+            message: ev.reason || `Closed (${ev.code}). Using standard voice mode instead.`,
+          });
+        }
+      };
+
+      return true;
+    } catch {
+      return false;
+    }
+  }, [playLivePcmChunk, stopLiveAudio, toast]);
+
   const processSpeech = useCallback(
     async (transcript: string) => {
       if (busyRef.current) return;
@@ -725,6 +934,27 @@ export function TechBotAssistant() {
       abortInFlight();
       cancelSpeech();
       setExpression("thinking");
+
+      // Native Gemini Live WebSocket path (when gemini-live-1 / gemini-3.8-live is active)
+      if (liveWsRef.current && liveReadyRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          const screen = captureScreenContext();
+          const textTurn = screen
+            ? `User is currently on ${pathnameRef.current}.\nScreen context:\n${screen.slice(0, 1200)}\n\nUser said: ${transcript}`
+            : transcript;
+          liveWsRef.current.send(
+            JSON.stringify({
+              clientContent: {
+                turns: [{ role: "user", parts: [{ text: textTurn }] }],
+                turnComplete: true,
+              },
+            })
+          );
+          return;
+        } catch {
+          // Fall through cleanly to REST /api/assistant
+        }
+      }
 
       const ctrl = new AbortController();
       abortCtrlRef.current = ctrl;
@@ -792,6 +1022,7 @@ export function TechBotAssistant() {
     setExpression("happy");
     const ok = await acquireMicAccess();
     if (ok && activeRef.current && !pausedRef.current) {
+      connectGeminiLive().catch(() => {});
       startContinuousRecognition();
     }
   };

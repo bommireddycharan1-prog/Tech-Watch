@@ -24,9 +24,11 @@ export const SUPPORTED_PROVIDERS = [
     defaultModel: "gemini-2.5-flash",
     recommendedModels: [
       "gemini-2.5-flash",
+      "gemini-live-1",
+      "gemini-3.8-live",
       "gemini-2.0-flash-live-001",
       "gemini-2.0-flash",
-      "gemini-1.5-flash",
+      "gemini-2.5-flash-lite",
       "gemini-2.5-pro",
     ],
     defaultBaseUrl: null,
@@ -39,9 +41,14 @@ export const SUPPORTED_PROVIDERS = [
     defaultModel: "meta/llama-3.3-70b-instruct",
     recommendedModels: [
       "meta/llama-3.3-70b-instruct",
+      "meta/llama-3.1-405b-instruct",
       "meta/llama-3.1-70b-instruct",
       "nvidia/llama-3.1-nemotron-70b-instruct",
+      "nvidia/llama-3.3-nemotron-super-49b-v1",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
       "deepseek-ai/deepseek-r1",
+      "deepseek-ai/deepseek-v3",
+      "qwen/qwen2.5-72b-instruct",
       "mistralai/mixtral-8x22b-instruct-v0.1",
     ],
     defaultBaseUrl: "https://integrate.api.nvidia.com/v1",
@@ -287,8 +294,8 @@ export async function generateWithKeyPool(params: {
     try {
       let text = "";
       if (cand.provider === "gemini") {
-        // Live-only WebSocket models (e.g. gemini-live-1, gemini-3.8-live, gemini-2.0-flash-live-001)
-        // cannot be invoked on REST generateContent; fall back to fast REST Gemini models on the SAME key.
+        // Live-only WebSocket models (gemini-live-1, gemini-3.8-live, gemini-2.0-flash-live-001)
+        // cannot be invoked on REST generateContent; fall back to active REST Gemini models on the SAME key.
         const isLiveOnly = /-live\b|live-/i.test(cand.model);
         const modelChoices = Array.from(
           new Set(
@@ -297,11 +304,10 @@ export async function generateWithKeyPool(params: {
               "gemini-2.5-flash",
               "gemini-2.0-flash",
               "gemini-2.5-flash-lite",
-              "gemini-1.5-flash",
             ]
           )
         );
-        let lastErr = "";
+        const errors: string[] = [];
         for (const modelName of modelChoices) {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cand.apiKey)}`;
           const res = await fetch(url, {
@@ -315,7 +321,7 @@ export async function generateWithKeyPool(params: {
                 maxOutputTokens: 4096,
               },
             }),
-            signal: AbortSignal.timeout(30_000),
+            signal: AbortSignal.timeout(45_000),
           });
           if (res.ok) {
             const data = (await res.json()) as {
@@ -351,14 +357,23 @@ export async function generateWithKeyPool(params: {
                 strictRouted,
               };
             }
-            lastErr = `Gemini ${modelName} returned empty (${data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "no text"})`;
+            errors.push(
+              `${modelName}: empty (${data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "no text"})`
+            );
           } else {
             const errBody = await res.text().catch(() => "");
-            lastErr = `Gemini ${modelName} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`;
+            let shortMsg = `HTTP ${res.status}`;
+            try {
+              const parsed = JSON.parse(errBody) as { error?: { message?: string } };
+              if (parsed.error?.message) shortMsg = `HTTP ${res.status} (${parsed.error.message.slice(0, 70)})`;
+            } catch {
+              if (errBody) shortMsg = `HTTP ${res.status} (${errBody.slice(0, 60)})`;
+            }
+            errors.push(`${modelName}: ${shortMsg}`);
             if (res.status === 401 || res.status === 403) break;
           }
         }
-        throw new Error(lastErr || "Gemini returned empty response");
+        throw new Error(errors.join(" | ") || "Gemini returned empty response");
       } else {
         const base = (cand.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
         const payload: Record<string, unknown> = {
@@ -374,15 +389,28 @@ export async function generateWithKeyPool(params: {
         if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq")) {
           payload.response_format = { type: "json_object" };
         }
-        const res = await fetch(`${base}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${cand.apiKey}`,
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(30_000),
-        });
+        let res: Response;
+        try {
+          res = await fetch(`${base}/chat/completions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${cand.apiKey}`,
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(60_000),
+          });
+        } catch (fetchErr) {
+          const isTimeout =
+            fetchErr instanceof Error &&
+            (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError" || /timeout|abort/i.test(fetchErr.message));
+          if (isTimeout) {
+            throw new Error(
+              `${cand.provider.toUpperCase()} (${cand.model}) timed out after 60s — try a faster model like meta/llama-3.3-70b-instruct`
+            );
+          }
+          throw fetchErr;
+        }
         if (!res.ok) {
           const errBody = await res.text().catch(() => "");
           throw new Error(`${cand.provider} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`);

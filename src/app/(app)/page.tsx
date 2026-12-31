@@ -232,8 +232,8 @@ export default function DashboardPage() {
             </Badge>
             <Badge tone={data?.aiStatus.configured ? "emerald" : "amber"}>
               {data?.aiStatus.configured
-                ? `AI: ${data.aiStatus.activeProvider} (${data.aiStatus.model})`
-                : "AI Provider: Inactive (Deterministic Mode)"}
+                ? `AI: ${data.aiStatus.activeProvider.toUpperCase()} (${data.aiStatus.model})`
+                : "AI Provider: Inactive (Add key in Settings)"}
             </Badge>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight tw-text-primary">

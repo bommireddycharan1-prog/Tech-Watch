@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAIStatusInfo } from "@/lib/env";
+import { getOrderedKeyCandidates } from "@/lib/ai/pool";
 import { safeJsonParse, todayIsoDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -80,6 +81,19 @@ export async function GET() {
       }),
     ]);
 
+    const envAi = getAIStatusInfo();
+    const activeDbKeys = await getOrderedKeyCandidates(false).catch(() => []);
+    const primaryKey = activeDbKeys[0];
+    const aiStatus = primaryKey
+      ? {
+          configured: true,
+          activeProvider: primaryKey.provider,
+          model: primaryKey.model,
+          keyCount: activeDbKeys.length,
+          source: primaryKey.isEnv ? "env" : "settings",
+        }
+      : { ...envAi, keyCount: 0, source: "none" };
+
     return NextResponse.json({
       stats: {
         totalDevelopments: totalArticles,
@@ -125,7 +139,7 @@ export async function GET() {
             sections: safeJsonParse(briefing.highlightsJson, []),
           }
         : null,
-      aiStatus: getAIStatusInfo(),
+      aiStatus,
     });
   } catch (err) {
     console.error("Dashboard API error:", err);

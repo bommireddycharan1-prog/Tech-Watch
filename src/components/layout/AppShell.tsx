@@ -287,8 +287,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search…"
+              className="sm:hidden w-full h-9 pl-9 pr-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60 transition"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search AI models, news, repos, companies…"
-              className="w-full h-9 pl-9 pr-14 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60 transition"
+              className="hidden sm:block w-full h-9 pl-9 pr-14 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60 transition"
             />
             <span className="hidden sm:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono tw-text-muted border border-[var(--border-subtle)] rounded px-1.5 py-0.5">
               ⌘K
@@ -383,7 +390,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:pb-8 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
 
