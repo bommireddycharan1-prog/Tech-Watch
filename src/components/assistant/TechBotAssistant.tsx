@@ -52,17 +52,26 @@ const ROAM_SPOTS = [
 ];
 
 // Silence window after you stop speaking before sending your complete turn
-const TURN_SILENCE_MS = 1100;
-// Sustained voice-energy threshold while robot is talking to trigger Dot-style barge-in
-const BARGE_IN_RMS_THRESHOLD = 0.065;
-const BARGE_IN_HOLD_MS = 260;
+const TURN_SILENCE_MS = 1050;
+// Sustained echo-cancelled voice energy threshold while robot is talking to trigger Dot-style barge-in
+const BARGE_IN_RMS_THRESHOLD = 0.055;
+const BARGE_IN_HOLD_MS = 220;
+// Ignore repeated identical transcripts inside this window (prevents TV/room audio loops)
+const DEDUP_WINDOW_MS = 4500;
+
+const TELUGU_SCRIPT_RE = /[\u0C00-\u0C7F]/;
+
+function isMobileAndroid(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /android/i.test(navigator.userAgent);
+}
 
 function splitIntoSpeechChunks(text: string): string[] {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return [];
   if (clean.length <= 180) return [clean];
 
-  const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+  const sentences = clean.match(/[^.!?।\n]+[.!?।]*/g) || [clean];
   const chunks: string[] = [];
   let current = "";
   for (const s of sentences) {
@@ -167,13 +176,15 @@ function MiniRobotSvg({ expression, size = 64 }: { expression: RobotExpression; 
 }
 
 /**
- * OpenAI Voice / Dot-style Continuous Full-Duplex Assistant:
- * 1. One persistent hardware echo-cancelled mic stream (NO 5-second on/off beep or flicker).
- * 2. SpeechRecognition runs with `continuous = true` + 1.1s natural silence-commit turn detection.
- * 3. Hardware AEC-backed Web Audio VAD detects your voice WHILE TechBot is speaking and
- *    instantly interrupts (`speechSynthesis.cancel()`) so you can cut in naturally like Dot.
- * 4. Shows ONLY your spoken input as a clean auto-fading subtitle (dark & light mode aware).
- * 5. Controls the entire TECH WATCH project immediately.
+ * Dot-style Voice Assistant:
+ * - Zero text/output bubbles displayed on screen (pure voice experience).
+ * - Desktop: hardware echo-cancelled Web Audio VAD runs WHILE TechBot speaks so
+ *   talking mid-sentence instantly cancels TTS, aborts any in-flight request,
+ *   acknowledges naturally ("I'm listening"), and listens to your new turn.
+ * - Android: releases raw MediaStream immediately so Google SpeechRecognition works
+ *   without the "cannot record now as Chrome is recording" OS lock.
+ * - One-tap EN / తె toggle for native Telugu (or English) speech recognition + auto
+ *   script detection for natural Telugu TTS replies.
  */
 export function TechBotAssistant() {
   const router = useRouter();
@@ -183,8 +194,8 @@ export function TechBotAssistant() {
   const [active, setActive] = useState(false);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [sttLang, setSttLang] = useState<"en-IN" | "te-IN">("en-IN");
   const [expression, setExpression] = useState<RobotExpression>("idle");
-  const [userCaption, setUserCaption] = useState<string | null>(null);
   const [spotIndex, setSpotIndex] = useState(0);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
 
@@ -195,34 +206,29 @@ export function TechBotAssistant() {
   const vadRafRef = useRef<number | null>(null);
   const loudSinceRef = useRef<number | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const captionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortCtrlRef = useRef<AbortController | null>(null);
 
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
   const mutedRef = useRef(false);
+  const sttLangRef = useRef<"en-IN" | "te-IN">("en-IN");
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
   const speechGenRef = useRef(0);
   const finalBufferRef = useRef("");
   const interimBufferRef = useRef("");
   const lastCommittedIdxRef = useRef(0);
+  const lastTranscriptRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const historyRef = useRef<HistoryTurn[]>([]);
   const pathnameRef = useRef(pathname);
 
   activeRef.current = active;
   pausedRef.current = paused;
   mutedRef.current = muted;
+  sttLangRef.current = sttLang;
   historyRef.current = history;
   pathnameRef.current = pathname;
-
-  const showUserCaption = useCallback((text: string, autoHideMs = 3400) => {
-    if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
-    setUserCaption(text);
-    if (autoHideMs > 0) {
-      captionTimerRef.current = setTimeout(() => setUserCaption(null), autoHideMs);
-    }
-  }, []);
 
   const clearTimers = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -232,6 +238,13 @@ export function TechBotAssistant() {
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
+    }
+  }, []);
+
+  const abortInFlight = useCallback(() => {
+    if (abortCtrlRef.current) {
+      abortCtrlRef.current.abort();
+      abortCtrlRef.current = null;
     }
   }, []);
 
@@ -284,10 +297,11 @@ export function TechBotAssistant() {
   }, [clearTimers]);
 
   const stopAll = useCallback(() => {
+    abortInFlight();
     cancelSpeech();
     stopRecognition();
     releaseMicStream();
-  }, [cancelSpeech, stopRecognition, releaseMicStream]);
+  }, [abortInFlight, cancelSpeech, stopRecognition, releaseMicStream]);
 
   const walkToNextSpot = useCallback(() => {
     setSpotIndex((prev) => (prev + 1) % ROAM_SPOTS.length);
@@ -304,8 +318,28 @@ export function TechBotAssistant() {
     }
   }, []);
 
-  // Real-time hardware-AEC Voice Activity Detection for Dot-style mid-sentence barge-in
+  const speakShortAck = useCallback((phrase: string, onDone: () => void) => {
+    if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      onDone();
+      return;
+    }
+    const myGen = ++speechGenRef.current;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(phrase);
+    utter.lang = sttLangRef.current;
+    utter.rate = 1.08;
+    utter.onend = () => {
+      if (myGen === speechGenRef.current) onDone();
+    };
+    utter.onerror = () => {
+      if (myGen === speechGenRef.current) onDone();
+    };
+    window.speechSynthesis.speak(utter);
+  }, []);
+
+  // Dot-style barge-in: real-time hardware-AEC Voice Activity Detection while TechBot speaks (desktop)
   const startBargeInVad = useCallback(() => {
+    if (isMobileAndroid()) return;
     stopVad();
     const analyser = analyserRef.current;
     if (!analyser) return;
@@ -328,12 +362,16 @@ export function TechBotAssistant() {
             loudSinceRef.current = performance.now();
           } else if (performance.now() - loudSinceRef.current >= BARGE_IN_HOLD_MS) {
             // Instant Dot-style interruption!
+            abortInFlight();
             cancelSpeech();
             busyRef.current = false;
             setExpression("listening");
-            if (!recRef.current) {
-              startContinuousRecognitionRef.current();
-            }
+            const ack = sttLangRef.current === "te-IN" ? "చెప్పండి, వింటున్నాను." : "I'm listening.";
+            speakShortAck(ack, () => {
+              if (activeRef.current && !pausedRef.current && !recRef.current) {
+                startContinuousRecognitionRef.current();
+              }
+            });
           }
         } else {
           loudSinceRef.current = null;
@@ -346,25 +384,67 @@ export function TechBotAssistant() {
     };
 
     vadRafRef.current = requestAnimationFrame(loop);
-  }, [cancelSpeech, stopVad]);
+  }, [abortInFlight, cancelSpeech, speakShortAck, stopVad]);
 
-  const acquireMicPermission = useCallback(async (): Promise<boolean> => {
+  const acquireMicAccess = useCallback(async (): Promise<boolean> => {
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       return true;
     }
 
+    // Android forbids Chrome getUserMedia + Google SpeechRecognition simultaneously.
+    // Request permission once and immediately release the raw track on Android.
+    if (isMobileAndroid()) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+        return true;
+      } catch {
+        setPaused(true);
+        pausedRef.current = true;
+        setExpression("warning");
+        toast({
+          type: "warning",
+          title: "Microphone permission needed",
+          message: "Allow Microphone in browser settings, then tap Mic.",
+        });
+        return false;
+      }
+    }
+
+    // Desktop: keep a single hardware echo-cancelled stream alive for true voice barge-in
+    if (streamRef.current && streamRef.current.active) {
+      startBargeInVad();
+      return true;
+    }
+
     try {
-      // Request permission once, then IMMEDIATELY release the raw mic track!
-      // Android OS forbids Chrome getUserMedia + Google SpeechRecognition from
-      // holding the microphone simultaneously ("cannot record now as Chrome is recording").
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+        startBargeInVad();
+      }
       return true;
     } catch {
       setPaused(true);
       pausedRef.current = true;
       setExpression("warning");
-      showUserCaption("Tap lock icon → Microphone → Allow", 6000);
       toast({
         type: "warning",
         title: "Microphone permission needed",
@@ -372,13 +452,12 @@ export function TechBotAssistant() {
       });
       return false;
     }
-  }, [showUserCaption, toast]);
+  }, [startBargeInVad, toast]);
 
   const captureScreenContext = useCallback((): string => {
     if (typeof document === "undefined") return "";
     const parts: string[] = [];
 
-    // Open modal/dialog gets highest priority
     const dialog = document.querySelector("[role='dialog']");
     if (dialog) {
       const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 1000);
@@ -403,11 +482,6 @@ export function TechBotAssistant() {
     return parts.join("\n").slice(0, 2200);
   }, []);
 
-  // Clean up unused VAD helpers left over from persistent stream
-  void BARGE_IN_RMS_THRESHOLD;
-  void BARGE_IN_HOLD_MS;
-  void startBargeInVad;
-
   const flushTurn = useCallback(() => {
     const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.replace(/\s+/g, " ").trim();
     finalBufferRef.current = "";
@@ -416,14 +490,27 @@ export function TechBotAssistant() {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
-    if (!combined || busyRef.current || !activeRef.current || pausedRef.current) return;
+    if (!combined || combined.length < 2 || busyRef.current || !activeRef.current || pausedRef.current) {
+      return;
+    }
+
+    // Prevent background/TV echo loops of the exact same sentence
+    const now = Date.now();
+    if (
+      combined.toLowerCase() === lastTranscriptRef.current.text.toLowerCase() &&
+      now - lastTranscriptRef.current.at < DEDUP_WINDOW_MS
+    ) {
+      return;
+    }
+    lastTranscriptRef.current = { text: combined, at: now };
+
     processSpeechRef.current(combined);
   }, []);
 
   const startContinuousRecognition = useCallback(() => {
     if (!activeRef.current || pausedRef.current) return;
     if (typeof window === "undefined") return;
-    if (recRef.current) return; // Already open continuously!
+    if (recRef.current) return;
 
     const SR =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionInstance })
@@ -437,13 +524,13 @@ export function TechBotAssistant() {
     }
 
     const rec = new SR();
-    rec.continuous = true; // Stay continuously OPEN — NO 5-second on/off cycling!
+    rec.continuous = true;
     rec.interimResults = true;
-    rec.lang = navigator.language || "en-US";
+    rec.lang = sttLangRef.current;
     lastCommittedIdxRef.current = 0;
 
     rec.onresult = (ev) => {
-      // If robot is talking, ignore accidental speaker echo unless user barges in via AEC/VAD
+      // Never transcribe TechBot's own TTS speaker output; desktop barge-in is handled by AEC VAD
       if (speakingRef.current) return;
 
       let newInterim = "";
@@ -461,7 +548,6 @@ export function TechBotAssistant() {
 
       const preview = `${finalBufferRef.current} ${interimBufferRef.current}`.replace(/\s+/g, " ").trim();
       if (preview) {
-        showUserCaption(preview, 0);
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = setTimeout(() => flushTurn(), TURN_SILENCE_MS);
       }
@@ -473,25 +559,26 @@ export function TechBotAssistant() {
         setPaused(true);
         pausedRef.current = true;
         setExpression("warning");
-        showUserCaption("Tap lock icon → Microphone → Allow", 6000);
+        toast({
+          type: "warning",
+          title: "Microphone blocked",
+          message: "Allow Microphone permission in your browser.",
+        });
       }
-      // On `no-speech`, stay calm & let `onend` transparently reopen if browser closed it
     };
 
     rec.onend = () => {
       recRef.current = null;
-      // Flush any trailing words cleanly before restarting
       const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
-      if (pending && !busyRef.current && activeRef.current && !pausedRef.current) {
+      if (pending && !busyRef.current && !speakingRef.current && activeRef.current && !pausedRef.current) {
         flushTurn();
       }
-      // Reopen smoothly ONLY if still active & unpaused (rare browser idle timeout)
-      if (activeRef.current && !pausedRef.current) {
+      if (activeRef.current && !pausedRef.current && !speakingRef.current) {
         restartTimerRef.current = setTimeout(() => {
-          if (activeRef.current && !pausedRef.current && !recRef.current) {
+          if (activeRef.current && !pausedRef.current && !speakingRef.current && !recRef.current) {
             startContinuousRecognition();
           }
-        }, 450);
+        }, 420);
       }
     };
 
@@ -504,7 +591,7 @@ export function TechBotAssistant() {
     } catch {
       recRef.current = null;
     }
-  }, [flushTurn, showUserCaption]);
+  }, [flushTurn, toast]);
 
   const startContinuousRecognitionRef = useRef(startContinuousRecognition);
   startContinuousRecognitionRef.current = startContinuousRecognition;
@@ -522,14 +609,11 @@ export function TechBotAssistant() {
       return;
     }
 
-    // Pause recognition while speaking so Android doesn't hear its own voice
-    try {
-      recRef.current?.abort?.();
-    } catch {
-      // ignore
-    }
-    recRef.current = null;
+    // Stop SpeechRecognition during TTS so speakers never loop back as fake user input.
+    // On desktop, hardware-AEC Web Audio VAD keeps listening for real voice barge-in!
+    stopRecognition();
 
+    const isTeluguReply = TELUGU_SCRIPT_RE.test(text);
     const myGen = ++speechGenRef.current;
     window.speechSynthesis.cancel();
     speakingRef.current = true;
@@ -548,6 +632,7 @@ export function TechBotAssistant() {
       }
 
       const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+      utter.lang = isTeluguReply ? "te-IN" : "en-IN";
       utter.rate = 1.03;
       utter.pitch = 1.02;
       utter.onend = () => speakNext();
@@ -556,7 +641,7 @@ export function TechBotAssistant() {
     };
 
     speakNext();
-  }, []);
+  }, [stopRecognition]);
 
   const clickVisibleElementByText = useCallback(
     (label: string) => {
@@ -637,14 +722,18 @@ export function TechBotAssistant() {
     async (transcript: string) => {
       if (busyRef.current) return;
       busyRef.current = true;
+      abortInFlight();
       cancelSpeech();
       setExpression("thinking");
-      showUserCaption(transcript, 3200);
+
+      const ctrl = new AbortController();
+      abortCtrlRef.current = ctrl;
 
       try {
         const res = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
           body: JSON.stringify({
             message: transcript,
             currentPath: pathnameRef.current,
@@ -657,6 +746,8 @@ export function TechBotAssistant() {
           expression?: RobotExpression;
           action?: { type?: string; target?: string };
         };
+
+        if (ctrl.signal.aborted) return;
 
         const reply = data.reply || "Done.";
         setHistory((prev) => [
@@ -677,12 +768,16 @@ export function TechBotAssistant() {
             setExpression("idle");
           }
         });
-      } catch {
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         busyRef.current = false;
         setExpression(activeRef.current && !pausedRef.current ? "listening" : "warning");
+        if (activeRef.current && !pausedRef.current && !recRef.current) {
+          startContinuousRecognitionRef.current();
+        }
       }
     },
-    [cancelSpeech, captureScreenContext, executeInAppAction, showUserCaption, speakFullReply]
+    [abortInFlight, cancelSpeech, captureScreenContext, executeInAppAction, speakFullReply]
   );
 
   const processSpeechRef = useRef(processSpeech);
@@ -695,7 +790,7 @@ export function TechBotAssistant() {
     activeRef.current = true;
     pausedRef.current = false;
     setExpression("happy");
-    const ok = await acquireMicPermission();
+    const ok = await acquireMicAccess();
     if (ok && activeRef.current && !pausedRef.current) {
       startContinuousRecognition();
     }
@@ -703,20 +798,44 @@ export function TechBotAssistant() {
 
   const interruptNow = async () => {
     unlockMobileSpeech();
+    abortInFlight();
     cancelSpeech();
     busyRef.current = false;
     setPaused(false);
     pausedRef.current = false;
-    const ok = await acquireMicPermission();
+    const ok = await acquireMicAccess();
     if (!ok) return;
+    stopRecognition();
     setExpression("listening");
-    if (!recRef.current) startContinuousRecognition();
+    const ack = sttLangRef.current === "te-IN" ? "చెప్పండి." : "I'm listening.";
+    speakShortAck(ack, () => {
+      if (activeRef.current && !pausedRef.current) {
+        startContinuousRecognition();
+      }
+    });
+  };
+
+  const toggleLanguage = () => {
+    const next: "en-IN" | "te-IN" = sttLangRef.current === "en-IN" ? "te-IN" : "en-IN";
+    setSttLang(next);
+    sttLangRef.current = next;
+    if (activeRef.current && !pausedRef.current) {
+      abortInFlight();
+      cancelSpeech();
+      stopRecognition();
+      busyRef.current = false;
+      setTimeout(() => {
+        if (activeRef.current && !pausedRef.current) {
+          startContinuousRecognition();
+        }
+      }, 150);
+    }
   };
 
   const togglePause = async () => {
     if (paused) {
       unlockMobileSpeech();
-      const ok = await acquireMicPermission();
+      const ok = await acquireMicAccess();
       if (!ok) return;
       setPaused(false);
       pausedRef.current = false;
@@ -725,10 +844,10 @@ export function TechBotAssistant() {
       setPaused(true);
       pausedRef.current = true;
       busyRef.current = false;
+      abortInFlight();
       cancelSpeech();
       stopRecognition();
       setExpression("idle");
-      setUserCaption(null);
     }
   };
 
@@ -738,29 +857,25 @@ export function TechBotAssistant() {
     activeRef.current = false;
     pausedRef.current = false;
     busyRef.current = false;
-    setUserCaption(null);
     stopAll();
     setExpression("idle");
   };
 
   useEffect(() => {
     return () => {
-      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
       stopAll();
     };
   }, [stopAll]);
 
-  // Keep state refs clean
-  void startBargeInVad;
   const spot = ROAM_SPOTS[spotIndex];
 
   return (
     <>
-      {/* Minimal Dot-style Top Bar */}
+      {/* Minimal Dot-style Top Bar — NO text/output bubbles on screen */}
       {active && (
         <div
           data-testid="techbot-topbar"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
         >
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300 ${
@@ -782,6 +897,14 @@ export function TechBotAssistant() {
             aria-label="Speak or interrupt"
           >
             <Mic className="w-4 h-4" />
+          </button>
+          <button
+            onClick={toggleLanguage}
+            className="px-2 py-0.5 rounded-full text-[11px] font-bold hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] tw-text-primary transition cursor-pointer"
+            title={sttLang === "en-IN" ? "Switch voice input to Telugu" : "Switch voice input to English"}
+            aria-label={sttLang === "en-IN" ? "Switch to Telugu voice input" : "Switch to English voice input"}
+          >
+            {sttLang === "en-IN" ? "EN" : "తె"}
           </button>
           <button
             onClick={togglePause}
@@ -811,18 +934,6 @@ export function TechBotAssistant() {
           >
             <Square className="w-3.5 h-3.5 fill-current" />
           </button>
-        </div>
-      )}
-
-      {/* Auto-fading on-screen subtitle showing ONLY what YOU spoke */}
-      {active && userCaption && (
-        <div
-          data-testid="techbot-subtitle"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[55] max-w-[88vw] sm:max-w-lg px-5 py-2.5 rounded-2xl tw-surface border border-[var(--border-strong)] shadow-2xl text-center pointer-events-none transition-opacity duration-500"
-        >
-          <p className="text-sm sm:text-base font-medium tw-text-primary leading-snug">
-            “{userCaption}”
-          </p>
         </div>
       )}
 

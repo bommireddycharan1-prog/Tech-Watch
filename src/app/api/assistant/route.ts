@@ -361,6 +361,7 @@ Return ONLY valid JSON:
     .join("\n");
 
   const llm = await generateWithKeyPool({
+    purpose: "assistant",
     system: systemPrompt,
     user: `${screenContext ? `WHAT IS CURRENTLY ON THE USER'S SCREEN (${currentPath}):\n${screenContext}\n\n` : ""}${historyText ? `Conversation:\n${historyText}\n\n` : ""}Live web & database context:\n${contextLines || "No live context."}\n\nUser said: ${message}`,
     jsonMode: false,

@@ -6,11 +6,14 @@ import { OpenAIProvider } from "./openai";
 import { GeminiProvider } from "./gemini";
 import type { AIProvider } from "./types";
 
+export const ROUTING_PROVIDER_KEY = "__routing__";
+
 export const SUPPORTED_PROVIDERS = [
   {
     id: "openai",
     name: "OpenAI",
     defaultModel: "gpt-4o-mini",
+    recommendedModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
     defaultBaseUrl: "https://api.openai.com/v1",
     needsAccountId: false,
     placeholder: "sk-...",
@@ -19,6 +22,13 @@ export const SUPPORTED_PROVIDERS = [
     id: "gemini",
     name: "Google Gemini",
     defaultModel: "gemini-2.5-flash",
+    recommendedModels: [
+      "gemini-2.5-flash",
+      "gemini-2.0-flash-live-001",
+      "gemini-2.0-flash",
+      "gemini-1.5-flash",
+      "gemini-2.5-pro",
+    ],
     defaultBaseUrl: null,
     needsAccountId: false,
     placeholder: "AIza...",
@@ -27,6 +37,13 @@ export const SUPPORTED_PROVIDERS = [
     id: "nvidia",
     name: "NVIDIA NIM",
     defaultModel: "meta/llama-3.3-70b-instruct",
+    recommendedModels: [
+      "meta/llama-3.3-70b-instruct",
+      "meta/llama-3.1-70b-instruct",
+      "nvidia/llama-3.1-nemotron-70b-instruct",
+      "deepseek-ai/deepseek-r1",
+      "mistralai/mixtral-8x22b-instruct-v0.1",
+    ],
     defaultBaseUrl: "https://integrate.api.nvidia.com/v1",
     needsAccountId: false,
     placeholder: "nvapi-...",
@@ -35,6 +52,11 @@ export const SUPPORTED_PROVIDERS = [
     id: "cloudflare",
     name: "Cloudflare Workers AI",
     defaultModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    recommendedModels: [
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "@cf/meta/llama-3.1-8b-instruct",
+      "@cf/mistral/mistral-7b-instruct-v0.2-lora",
+    ],
     defaultBaseUrl: "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1",
     needsAccountId: true,
     placeholder: "Cloudflare API Token...",
@@ -43,21 +65,48 @@ export const SUPPORTED_PROVIDERS = [
     id: "groq",
     name: "Groq",
     defaultModel: "llama-3.3-70b-versatile",
+    recommendedModels: [
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+      "mixtral-8x7b-32768",
+      "gemma2-9b-it",
+    ],
     defaultBaseUrl: "https://api.groq.com/openai/v1",
     needsAccountId: false,
     placeholder: "gsk_...",
   },
 ] as const;
 
+export const AI_PURPOSES = [
+  {
+    id: "assistant",
+    name: "TechBot Voice Assistant",
+    description: "Live voice replies, screen awareness, and project navigation/control.",
+  },
+  {
+    id: "article_analysis",
+    name: "Article Analysis",
+    description: "News brief summaries, key points, glossary, what changed, and who is affected.",
+  },
+  {
+    id: "research",
+    name: "Research Engine",
+    description: "Multi-source Q&A synthesis with citations and uncertainty notes.",
+  },
+] as const;
+
 export type SupportedProviderId = (typeof SUPPORTED_PROVIDERS)[number]["id"];
+export type AIPurposeId = (typeof AI_PURPOSES)[number]["id"];
+export type AIRoutingMap = Partial<Record<AIPurposeId, string>>;
 
 export interface ResolvedKeyCandidate {
-  id: string | null; // null = env fallback
+  id: string; // DB CUID or "env:gemini" / "env:openai"
   provider: SupportedProviderId;
   label: string;
   apiKey: string;
   model: string;
   baseUrl?: string;
+  isEnv?: boolean;
 }
 
 function buildProviderInstance(candidate: ResolvedKeyCandidate): AIProvider {
@@ -71,12 +120,72 @@ function buildProviderInstance(candidate: ResolvedKeyCandidate): AIProvider {
   });
 }
 
-export async function getOrderedKeyCandidates(): Promise<ResolvedKeyCandidate[]> {
+export async function getAIRouting(): Promise<AIRoutingMap> {
+  try {
+    const row = await prisma.aIKeyConfig.findFirst({
+      where: { provider: ROUTING_PROVIDER_KEY },
+      select: { apiKeyEnc: true },
+    });
+    if (!row?.apiKeyEnc) return {};
+    const parsed = JSON.parse(row.apiKeyEnc) as Record<string, unknown>;
+    const clean: AIRoutingMap = {};
+    for (const p of AI_PURPOSES) {
+      const val = parsed[p.id];
+      if (typeof val === "string" && val.trim() && val !== "auto") {
+        clean[p.id] = val.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveAIRouting(routes: AIRoutingMap): Promise<AIRoutingMap> {
+  const clean: AIRoutingMap = {};
+  for (const p of AI_PURPOSES) {
+    const val = routes[p.id];
+    if (typeof val === "string" && val.trim() && val !== "auto") {
+      clean[p.id] = val.trim();
+    }
+  }
+
+  const existing = await prisma.aIKeyConfig.findFirst({
+    where: { provider: ROUTING_PROVIDER_KEY },
+    select: { id: true },
+  });
+
+  if (existing) {
+    await prisma.aIKeyConfig.update({
+      where: { id: existing.id },
+      data: { apiKeyEnc: JSON.stringify(clean), isActive: false, isPrimary: false },
+    });
+  } else {
+    await prisma.aIKeyConfig.create({
+      data: {
+        provider: ROUTING_PROVIDER_KEY,
+        label: "AI_PURPOSE_ROUTING",
+        apiKeyEnc: JSON.stringify(clean),
+        keyMask: "routing",
+        isActive: false,
+        isPrimary: false,
+        priority: 999,
+      },
+    });
+  }
+
+  return clean;
+}
+
+export async function getOrderedKeyCandidates(includePaused = false): Promise<ResolvedKeyCandidate[]> {
   const candidates: ResolvedKeyCandidate[] = [];
 
   try {
     const dbKeys = await prisma.aIKeyConfig.findMany({
-      where: { isActive: true },
+      where: {
+        provider: { not: ROUTING_PROVIDER_KEY },
+        ...(includePaused ? {} : { isActive: true }),
+      },
       orderBy: [{ isPrimary: "desc" }, { priority: "asc" }, { createdAt: "asc" }],
     });
 
@@ -109,38 +218,70 @@ export async function getOrderedKeyCandidates(): Promise<ResolvedKeyCandidate[]>
   const env = getEnv();
   if (env.GEMINI_API_KEY) {
     candidates.push({
-      id: null,
+      id: "env:gemini",
       provider: "gemini",
       label: "ENV Gemini",
       apiKey: env.GEMINI_API_KEY,
       model: env.AI_MODEL || "gemini-2.5-flash",
+      isEnv: true,
     });
   }
   if (env.OPENAI_API_KEY) {
     candidates.push({
-      id: null,
+      id: "env:openai",
       provider: "openai",
       label: "ENV OpenAI",
       apiKey: env.OPENAI_API_KEY,
       model: env.AI_MODEL || "gpt-4o-mini",
       baseUrl: env.AI_BASE_URL || "https://api.openai.com/v1",
+      isEnv: true,
     });
   }
 
   return candidates;
 }
 
+export interface KeyPoolResult {
+  text: string;
+  provider: string;
+  model: string;
+  label: string;
+  strictRouted?: boolean;
+  error?: string;
+}
+
 /**
- * Sends a prompt using the active primary key and automatically fails over across
- * multiple configured keys/providers on rate limits or transient errors.
+ * Sends a prompt using either:
+ *  - STRICT per-purpose routed key (if configured in Settings -> AI Purpose Routing)
+ *  - OR the ordered active key pool with automatic failover when set to Auto.
  */
 export async function generateWithKeyPool(params: {
   system: string;
   user: string;
   jsonMode?: boolean;
-}): Promise<{ text: string; provider: string; model: string; label: string } | null> {
-  const candidates = await getOrderedKeyCandidates();
-  if (candidates.length === 0) return null;
+  purpose?: AIPurposeId;
+}): Promise<KeyPoolResult | null> {
+  const routes = params.purpose ? await getAIRouting() : {};
+  const pinnedKeyId = params.purpose ? routes[params.purpose] : undefined;
+
+  let candidates: ResolvedKeyCandidate[];
+  const strictRouted = Boolean(pinnedKeyId);
+
+  if (pinnedKeyId) {
+    // Include paused only to check existence; strict routing ONLY uses the chosen key
+    const all = await getOrderedKeyCandidates(false);
+    candidates = all.filter((c) => c.id === pinnedKeyId);
+    if (candidates.length === 0) {
+      logger.warn("Strict AI route key not active or not found", {
+        purpose: params.purpose,
+        pinnedKeyId,
+      });
+      return null;
+    }
+  } else {
+    candidates = await getOrderedKeyCandidates(false);
+    if (candidates.length === 0) return null;
+  }
 
   for (const cand of candidates) {
     try {
@@ -158,11 +299,11 @@ export async function generateWithKeyPool(params: {
             body: JSON.stringify({
               contents: [{ parts: [{ text: `${params.system}\n\n${params.user}` }] }],
               generationConfig: {
-                temperature: 0.5,
+                temperature: params.jsonMode ? 0.2 : 0.45,
                 maxOutputTokens: 2048,
               },
             }),
-            signal: AbortSignal.timeout(20_000),
+            signal: AbortSignal.timeout(25_000),
           });
           if (res.ok) {
             const data = (await res.json()) as {
@@ -170,12 +311,18 @@ export async function generateWithKeyPool(params: {
             };
             text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
             if (text) {
-              if (cand.id) {
+              if (!cand.isEnv) {
                 await prisma.aIKeyConfig
                   .update({ where: { id: cand.id }, data: { lastUsedAt: new Date(), lastError: null } })
                   .catch(() => {});
               }
-              return { text, provider: cand.provider, model: modelName, label: cand.label };
+              return {
+                text,
+                provider: cand.provider,
+                model: modelName,
+                label: cand.label,
+                strictRouted,
+              };
             }
           } else {
             lastErr = `Gemini ${modelName} HTTP ${res.status}`;
@@ -185,50 +332,69 @@ export async function generateWithKeyPool(params: {
         throw new Error(lastErr || "Gemini returned empty response");
       } else {
         const base = (cand.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
+        const payload: Record<string, unknown> = {
+          model: cand.model,
+          temperature: params.jsonMode ? 0.2 : 0.35,
+          messages: [
+            { role: "system", content: params.system },
+            { role: "user", content: params.user },
+          ],
+        };
+        // NVIDIA NIM / some OpenAI-compatible models reject response_format for certain models,
+        // so only pass it for OpenAI and Groq.
+        if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq")) {
+          payload.response_format = { type: "json_object" };
+        }
         const res = await fetch(`${base}/chat/completions`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${cand.apiKey}`,
           },
-          body: JSON.stringify({
-            model: cand.model,
-            temperature: 0.25,
-            messages: [
-              { role: "system", content: params.system },
-              { role: "user", content: params.user },
-            ],
-            ...(params.jsonMode ? { response_format: { type: "json_object" } } : {}),
-          }),
-          signal: AbortSignal.timeout(25_000),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30_000),
         });
         if (!res.ok) {
-          throw new Error(`${cand.provider} HTTP ${res.status}`);
+          const errBody = await res.text().catch(() => "");
+          throw new Error(`${cand.provider} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`);
         }
         const data = (await res.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
         };
         text = data.choices?.[0]?.message?.content?.trim() || "";
+        if (!text) {
+          throw new Error(`${cand.provider} returned empty response`);
+        }
       }
 
-      if (cand.id) {
+      if (!cand.isEnv) {
         await prisma.aIKeyConfig
           .update({ where: { id: cand.id }, data: { lastUsedAt: new Date(), lastError: null } })
           .catch(() => {});
       }
 
-      return { text, provider: cand.provider, model: cand.model, label: cand.label };
+      return {
+        text,
+        provider: cand.provider,
+        model: cand.model,
+        label: cand.label,
+        strictRouted,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.warn("AI key failed; failing over to next key", {
+      logger.warn(strictRouted ? "Strict routed AI key failed" : "AI key failed; failing over to next key", {
         provider: cand.provider,
         label: cand.label,
+        purpose: params.purpose,
         error: msg,
       });
-      if (cand.id) {
+      if (!cand.isEnv) {
         await prisma.aIKeyConfig
           .update({ where: { id: cand.id }, data: { lastError: msg.slice(0, 200) } })
           .catch(() => {});
+      }
+      if (strictRouted) {
+        return null;
       }
     }
   }

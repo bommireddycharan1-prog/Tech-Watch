@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
-import { encryptApiKey, maskApiKey } from "@/lib/ai/crypto";
-import { SUPPORTED_PROVIDERS } from "@/lib/ai/pool";
+import { decryptApiKey, encryptApiKey, maskApiKey } from "@/lib/ai/crypto";
+import {
+  AI_PURPOSES,
+  getAIRouting,
+  ROUTING_PROVIDER_KEY,
+  SUPPORTED_PROVIDERS,
+} from "@/lib/ai/pool";
 import { jsonError, verifyOrigin } from "@/lib/security";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -11,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 const createKeySchema = z.object({
   provider: z.enum(["openai", "gemini", "nvidia", "cloudflare", "groq"]),
-  label: z.string().trim().min(2).max(80),
+  label: z.string().trim().min(1).max(80),
   apiKey: z.string().trim().min(8).max(500),
   model: z.string().trim().max(120).optional().nullable(),
   baseUrl: z.string().trim().max(300).optional().nullable(),
@@ -22,6 +27,10 @@ const createKeySchema = z.object({
 
 const patchKeySchema = z.object({
   id: z.string().min(1),
+  provider: z.enum(["openai", "gemini", "nvidia", "cloudflare", "groq"]).optional(),
+  label: z.string().trim().min(1).max(80).optional(),
+  apiKey: z.string().trim().min(8).max(500).optional(),
+  accountId: z.string().trim().max(120).optional().nullable(),
   isActive: z.boolean().optional(),
   isPrimary: z.boolean().optional(),
   priority: z.coerce.number().int().min(1).max(99).optional(),
@@ -32,12 +41,14 @@ export async function GET() {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const keys = await prisma.aIKeyConfig.findMany({
+  const rawKeys = await prisma.aIKeyConfig.findMany({
+    where: { provider: { not: ROUTING_PROVIDER_KEY } },
     orderBy: [{ isPrimary: "desc" }, { priority: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,
       provider: true,
       label: true,
+      apiKeyEnc: true,
       keyMask: true,
       model: true,
       baseUrl: true,
@@ -51,8 +62,22 @@ export async function GET() {
     },
   });
 
+  const keys = rawKeys.map(({ apiKeyEnc, ...rest }) => {
+    let apiKey = "";
+    try {
+      apiKey = decryptApiKey(apiKeyEnc);
+    } catch {
+      apiKey = "";
+    }
+    return { ...rest, apiKey };
+  });
+
+  const routing = await getAIRouting();
+
   return NextResponse.json({
     providers: SUPPORTED_PROVIDERS,
+    purposes: AI_PURPOSES,
+    routing,
     keys,
     envFallback: {
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
@@ -79,7 +104,7 @@ export async function POST(req: Request) {
 
   if (d.isPrimary) {
     await prisma.aIKeyConfig.updateMany({
-      where: { isPrimary: true },
+      where: { isPrimary: true, provider: { not: ROUTING_PROVIDER_KEY } },
       data: { isPrimary: false },
     });
   }
@@ -119,7 +144,7 @@ export async function POST(req: Request) {
     details: { provider: saved.provider, label: saved.label },
   });
 
-  return NextResponse.json(saved, { status: 201 });
+  return NextResponse.json({ ...saved, apiKey: d.apiKey }, { status: 201 });
 }
 
 export async function PATCH(req: Request) {
@@ -133,18 +158,46 @@ export async function PATCH(req: Request) {
   const d = parsed.data;
   if (d.isPrimary) {
     await prisma.aIKeyConfig.updateMany({
-      where: { isPrimary: true },
+      where: { isPrimary: true, provider: { not: ROUTING_PROVIDER_KEY } },
       data: { isPrimary: false },
     });
+  }
+
+  const existing = await prisma.aIKeyConfig.findUnique({ where: { id: d.id } });
+  if (!existing || existing.provider === ROUTING_PROVIDER_KEY) {
+    return jsonError("API key not found", 404);
+  }
+
+  const nextProvider = d.provider ?? existing.provider;
+  const def = SUPPORTED_PROVIDERS.find((p) => p.id === nextProvider);
+  if (!def) return jsonError("Unsupported provider", 400);
+  if (def.needsAccountId && d.accountId !== undefined && !d.accountId?.trim()) {
+    return jsonError("Cloudflare Workers AI requires an Account ID.", 400);
   }
 
   const updated = await prisma.aIKeyConfig.update({
     where: { id: d.id },
     data: {
+      ...(d.provider !== undefined
+        ? {
+            provider: d.provider,
+            baseUrl: def.defaultBaseUrl,
+            ...(d.model === undefined ? { model: def.defaultModel } : {}),
+          }
+        : {}),
+      ...(d.label !== undefined ? { label: d.label } : {}),
+      ...(d.apiKey !== undefined
+        ? {
+            apiKeyEnc: encryptApiKey(d.apiKey),
+            keyMask: maskApiKey(d.apiKey),
+            lastError: null,
+          }
+        : {}),
+      ...(d.accountId !== undefined ? { accountId: d.accountId?.trim() || null } : {}),
       ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
       ...(d.isPrimary !== undefined ? { isPrimary: d.isPrimary } : {}),
       ...(d.priority !== undefined ? { priority: d.priority } : {}),
-      ...(d.model !== undefined ? { model: d.model } : {}),
+      ...(d.model !== undefined ? { model: d.model?.trim() || def.defaultModel } : {}),
     },
     select: {
       id: true,
@@ -152,9 +205,11 @@ export async function PATCH(req: Request) {
       label: true,
       keyMask: true,
       model: true,
+      accountId: true,
       isActive: true,
       isPrimary: true,
       priority: true,
+      lastError: true,
     },
   });
 
@@ -163,7 +218,13 @@ export async function PATCH(req: Request) {
     action: "AI_KEY_UPDATED",
     resource: "AIKeyConfig",
     resourceId: updated.id,
-    details: { isActive: updated.isActive, isPrimary: updated.isPrimary },
+    details: {
+      provider: updated.provider,
+      label: updated.label,
+      isActive: updated.isActive,
+      isPrimary: updated.isPrimary,
+      keyRotated: Boolean(d.apiKey),
+    },
   });
 
   return NextResponse.json(updated);

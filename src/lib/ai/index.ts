@@ -2,7 +2,7 @@ import { getAIStatusInfo, getEnv } from "../env";
 import { OpenAIProvider } from "./openai";
 import { AnthropicProvider } from "./anthropic";
 import { GeminiProvider } from "./gemini";
-import { generateWithKeyPool } from "./pool";
+import { generateWithKeyPool, getAIRouting } from "./pool";
 import { parseJsonFromLLM } from "./parser";
 import { buildDeterministicAnalysis, buildDeterministicResearchAnswer } from "./deterministic";
 import type {
@@ -61,8 +61,12 @@ export function getActiveAIProvider(): AIProvider | null {
 export async function analyzeArticleWithFallback(
   input: ArticleAnalysisInput
 ): Promise<ArticleAnalysisResult> {
-  // Always try the multi-key failover pool first (supports Settings DB keys + ENV fallback + Gemini model failover)
+  const routes = await getAIRouting();
+  const pinnedId = routes.article_analysis;
+
+  // Try strict routed key (if configured in Settings) or the multi-key failover pool
   const poolResult = await generateWithKeyPool({
+    purpose: "article_analysis",
     system: `You are a senior technology intelligence analyst for TECH WATCH.
 Analyze strictly using evidence from the provided article. Never invent benchmarks or pricing.
 Return ONLY valid JSON with keys: summary, keyPoints (string[]), whatChanged, whyItMatters, whoIsAffected, whatsNext, glossary ([{term, explanation}]), opportunities, implications, confidenceNote.`,
@@ -73,7 +77,7 @@ URL: ${input.url}
 Summary: ${input.summary}
 Content: ${(input.content || "").slice(0, 4000)}
 Related titles: ${(input.relatedTitles || []).join(" | ")}`,
-    jsonMode: false,
+    jsonMode: true,
   });
 
   if (poolResult?.text) {
@@ -93,8 +97,16 @@ Related titles: ${(input.relatedTitles || []).join(" | ")}`,
       implications: parsed.implications || parsed.whyItMatters || "",
       confidenceNote:
         parsed.confidenceNote ||
-        `Analyzed by ${poolResult.provider} (${poolResult.model}). Verify claims against the original source.`,
+        `Analyzed by ${poolResult.provider} (${poolResult.model}${poolResult.label ? ` • ${poolResult.label}` : ""}). Verify claims against the original source.`,
     };
+  }
+
+  // If the user strictly pinned a specific key for Article Analysis, do NOT silently switch to another provider
+  if (pinnedId) {
+    const fallback = buildDeterministicAnalysis(input);
+    fallback.confidenceNote =
+      "The AI key selected for Article Analysis in Settings failed or is paused. No other provider was used because strict routing is enabled.";
+    return fallback;
   }
 
   const provider = getActiveAIProvider();
@@ -119,6 +131,9 @@ export async function answerResearchWithFallback(
   question: string,
   context: ResearchContextItem[]
 ): Promise<ResearchAnswerResult> {
+  const routes = await getAIRouting();
+  const pinnedId = routes.research;
+
   const contextBlock = context
     .map(
       (item, i) =>
@@ -127,6 +142,7 @@ export async function answerResearchWithFallback(
     .join("\n\n");
 
   const poolResult = await generateWithKeyPool({
+    purpose: "research",
     system:
       "You are the TECH WATCH Research Analyst. Answer using ONLY the collected records below. Cite [1], [2], include dates, distinguish facts from predictions, and note uncertainty clearly.",
     user: `Question: ${question}\n\nCollected Intelligence Records:\n${contextBlock || "No matching records yet."}`,
@@ -147,6 +163,13 @@ export async function answerResearchWithFallback(
         type: c.type,
       })),
     };
+  }
+
+  if (pinnedId) {
+    const fallback = buildDeterministicResearchAnswer(question, context);
+    fallback.answer +=
+      "\n\n*(Note: The AI key selected for Research Engine in Settings failed or is paused. No other provider was used because strict routing is enabled.)*";
+    return fallback;
   }
 
   const provider = getActiveAIProvider();
