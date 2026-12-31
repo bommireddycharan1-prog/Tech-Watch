@@ -2,6 +2,8 @@ import { getAIStatusInfo, getEnv } from "../env";
 import { OpenAIProvider } from "./openai";
 import { AnthropicProvider } from "./anthropic";
 import { GeminiProvider } from "./gemini";
+import { generateWithKeyPool } from "./pool";
+import { parseJsonFromLLM } from "./parser";
 import { buildDeterministicAnalysis, buildDeterministicResearchAnswer } from "./deterministic";
 import type {
   AIProvider,
@@ -59,6 +61,42 @@ export function getActiveAIProvider(): AIProvider | null {
 export async function analyzeArticleWithFallback(
   input: ArticleAnalysisInput
 ): Promise<ArticleAnalysisResult> {
+  // Always try the multi-key failover pool first (supports Settings DB keys + ENV fallback + Gemini model failover)
+  const poolResult = await generateWithKeyPool({
+    system: `You are a senior technology intelligence analyst for TECH WATCH.
+Analyze strictly using evidence from the provided article. Never invent benchmarks or pricing.
+Return ONLY valid JSON with keys: summary, keyPoints (string[]), whatChanged, whyItMatters, whoIsAffected, whatsNext, glossary ([{term, explanation}]), opportunities, implications, confidenceNote.`,
+    user: `Title: ${input.title}
+Source: ${input.sourceName}
+Published: ${input.publishedAt}
+URL: ${input.url}
+Summary: ${input.summary}
+Content: ${(input.content || "").slice(0, 4000)}
+Related titles: ${(input.relatedTitles || []).join(" | ")}`,
+    jsonMode: false,
+  });
+
+  if (poolResult?.text) {
+    const parsed = parseJsonFromLLM(poolResult.text);
+    return {
+      method: "AI",
+      provider: poolResult.provider,
+      model: poolResult.model,
+      summary: parsed.summary || input.summary,
+      keyPoints: parsed.keyPoints || [],
+      whatChanged: parsed.whatChanged || "See original announcement for full change details.",
+      whyItMatters: parsed.whyItMatters || "Monitor impact on relevant AI and software teams.",
+      whoIsAffected: parsed.whoIsAffected || "Technology teams monitoring this domain.",
+      whatsNext: parsed.whatsNext || "Track official follow-up updates.",
+      glossary: parsed.glossary || [],
+      opportunities: parsed.opportunities || "Evaluate practical implications against your roadmap.",
+      implications: parsed.implications || parsed.whyItMatters || "",
+      confidenceNote:
+        parsed.confidenceNote ||
+        `Analyzed by ${poolResult.provider} (${poolResult.model}). Verify claims against the original source.`,
+    };
+  }
+
   const provider = getActiveAIProvider();
   if (!provider) {
     return buildDeterministicAnalysis(input);
@@ -81,6 +119,36 @@ export async function answerResearchWithFallback(
   question: string,
   context: ResearchContextItem[]
 ): Promise<ResearchAnswerResult> {
+  const contextBlock = context
+    .map(
+      (item, i) =>
+        `[${i + 1}] (${item.type}, ${item.date}, ${item.source}) ${item.title}\n${item.snippet}\nURL: ${item.url || "N/A"}`
+    )
+    .join("\n\n");
+
+  const poolResult = await generateWithKeyPool({
+    system:
+      "You are the TECH WATCH Research Analyst. Answer using ONLY the collected records below. Cite [1], [2], include dates, distinguish facts from predictions, and note uncertainty clearly.",
+    user: `Question: ${question}\n\nCollected Intelligence Records:\n${contextBlock || "No matching records yet."}`,
+    jsonMode: false,
+  });
+
+  if (poolResult?.text) {
+    return {
+      answer: poolResult.text,
+      method: "AI",
+      provider: poolResult.provider,
+      model: poolResult.model,
+      citations: context.slice(0, 8).map((c) => ({
+        title: c.title,
+        url: c.url,
+        source: c.source,
+        date: c.date,
+        type: c.type,
+      })),
+    };
+  }
+
   const provider = getActiveAIProvider();
   if (!provider) {
     return buildDeterministicResearchAnswer(question, context);

@@ -348,38 +348,17 @@ export function TechBotAssistant() {
     vadRafRef.current = requestAnimationFrame(loop);
   }, [cancelSpeech, stopVad]);
 
-  const acquirePersistentMic = useCallback(async (): Promise<boolean> => {
-    if (streamRef.current) return true;
+  const acquireMicPermission = useCallback(async (): Promise<boolean> => {
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       return true;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      streamRef.current = stream;
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        source.connect(analyser);
-        audioCtxRef.current = ctx;
-        analyserRef.current = analyser;
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
-        }
-        startBargeInVad();
-      }
+      // Request permission once, then IMMEDIATELY release the raw mic track!
+      // Android OS forbids Chrome getUserMedia + Google SpeechRecognition from
+      // holding the microphone simultaneously ("cannot record now as Chrome is recording").
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
       return true;
     } catch {
       setPaused(true);
@@ -393,7 +372,41 @@ export function TechBotAssistant() {
       });
       return false;
     }
-  }, [showUserCaption, startBargeInVad, toast]);
+  }, [showUserCaption, toast]);
+
+  const captureScreenContext = useCallback((): string => {
+    if (typeof document === "undefined") return "";
+    const parts: string[] = [];
+
+    // Open modal/dialog gets highest priority
+    const dialog = document.querySelector("[role='dialog']");
+    if (dialog) {
+      const dialogText = (dialog as HTMLElement).innerText?.replace(/\s+/g, " ").trim().slice(0, 1000);
+      if (dialogText) parts.push(`OPEN MODAL: ${dialogText}`);
+    }
+
+    const main = document.querySelector("main") || document.body;
+    const headings = Array.from(main.querySelectorAll("h1, h2, h3"))
+      .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    if (headings.length > 0) parts.push(`HEADINGS: ${headings.join(" | ")}`);
+
+    const bodyClone = main.cloneNode(true) as HTMLElement;
+    bodyClone.querySelectorAll("input, textarea, select, script, style, svg").forEach((n) => n.remove());
+    const mainText = (bodyClone.innerText || bodyClone.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 1400);
+    if (mainText) parts.push(`VISIBLE CONTENT: ${mainText}`);
+
+    return parts.join("\n").slice(0, 2200);
+  }, []);
+
+  // Clean up unused VAD helpers left over from persistent stream
+  void BARGE_IN_RMS_THRESHOLD;
+  void BARGE_IN_HOLD_MS;
+  void startBargeInVad;
 
   const flushTurn = useCallback(() => {
     const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.replace(/\s+/g, " ").trim();
@@ -508,6 +521,14 @@ export function TechBotAssistant() {
       onDone();
       return;
     }
+
+    // Pause recognition while speaking so Android doesn't hear its own voice
+    try {
+      recRef.current?.abort?.();
+    } catch {
+      // ignore
+    }
+    recRef.current = null;
 
     const myGen = ++speechGenRef.current;
     window.speechSynthesis.cancel();
@@ -627,6 +648,7 @@ export function TechBotAssistant() {
           body: JSON.stringify({
             message: transcript,
             currentPath: pathnameRef.current,
+            screenContext: captureScreenContext(),
             history: historyRef.current.slice(-10),
           }),
         });
@@ -660,7 +682,7 @@ export function TechBotAssistant() {
         setExpression(activeRef.current && !pausedRef.current ? "listening" : "warning");
       }
     },
-    [cancelSpeech, executeInAppAction, showUserCaption, speakFullReply]
+    [cancelSpeech, captureScreenContext, executeInAppAction, showUserCaption, speakFullReply]
   );
 
   const processSpeechRef = useRef(processSpeech);
@@ -673,7 +695,7 @@ export function TechBotAssistant() {
     activeRef.current = true;
     pausedRef.current = false;
     setExpression("happy");
-    const ok = await acquirePersistentMic();
+    const ok = await acquireMicPermission();
     if (ok && activeRef.current && !pausedRef.current) {
       startContinuousRecognition();
     }
@@ -685,7 +707,7 @@ export function TechBotAssistant() {
     busyRef.current = false;
     setPaused(false);
     pausedRef.current = false;
-    const ok = await acquirePersistentMic();
+    const ok = await acquireMicPermission();
     if (!ok) return;
     setExpression("listening");
     if (!recRef.current) startContinuousRecognition();
@@ -694,7 +716,7 @@ export function TechBotAssistant() {
   const togglePause = async () => {
     if (paused) {
       unlockMobileSpeech();
-      const ok = await acquirePersistentMic();
+      const ok = await acquireMicPermission();
       if (!ok) return;
       setPaused(false);
       pausedRef.current = false;
@@ -728,6 +750,8 @@ export function TechBotAssistant() {
     };
   }, [stopAll]);
 
+  // Keep state refs clean
+  void startBargeInVad;
   const spot = ROAM_SPOTS[spotIndex];
 
   return (

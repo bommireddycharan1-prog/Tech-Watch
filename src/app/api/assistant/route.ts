@@ -36,6 +36,7 @@ const ALLOWED_ROUTES = [
 const assistantSchema = z.object({
   message: z.string().trim().min(1).max(2000),
   currentPath: z.string().max(120).default("/"),
+  screenContext: z.string().max(3000).optional(),
   history: z
     .array(
       z.object({
@@ -241,7 +242,7 @@ export async function POST(req: Request) {
   const parsed = assistantSchema.safeParse(await req.json());
   if (!parsed.success) return jsonError("Please provide a valid message.", 400);
 
-  const { message, currentPath, history } = parsed.data;
+  const { message, currentPath, screenContext, history } = parsed.data;
   const det = detectImmediateAction(message, history);
 
   if (det.action.type !== "none") {
@@ -361,7 +362,7 @@ Return ONLY valid JSON:
 
   const llm = await generateWithKeyPool({
     system: systemPrompt,
-    user: `${historyText ? `Conversation:\n${historyText}\n\n` : ""}Live web & database context:\n${contextLines || "No live context."}\n\nUser said: ${message}`,
+    user: `${screenContext ? `WHAT IS CURRENTLY ON THE USER'S SCREEN (${currentPath}):\n${screenContext}\n\n` : ""}${historyText ? `Conversation:\n${historyText}\n\n` : ""}Live web & database context:\n${contextLines || "No live context."}\n\nUser said: ${message}`,
     jsonMode: false,
   });
 

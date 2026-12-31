@@ -133,11 +133,11 @@ export default function NewsPage() {
       });
       toast({
         type: "success",
-        title: analysis.method === "AI" ? "AI Analysis Complete" : "Deterministic Extract Ready",
+        title: analysis.method === "AI" ? "AI Analysis Complete" : "Source Extract Ready",
         message:
           analysis.method === "AI"
-            ? `Analyzed by ${analysis.provider}`
-            : "No AI key configured; extracted directly from source text.",
+            ? `Analyzed by ${analysis.provider} (${analysis.model || "default"})`
+            : "AI provider unavailable; extracted directly from source text.",
       });
       load();
     } finally {
@@ -322,7 +322,7 @@ export default function NewsPage() {
                   <Badge tone={activeArticle.latestAnalysis.method === "AI" ? "emerald" : "amber"}>
                     {activeArticle.latestAnalysis.method === "AI"
                       ? `AI Analysis · ${activeArticle.latestAnalysis.provider}`
-                      : "Deterministic Source Extract (No AI Key Configured)"}
+                      : "Source Extract (AI Fallback)"}
                   </Badge>
                   <Button variant="ghost" size="sm" onClick={() => handleAnalyze(activeArticle)} disabled={analyzing}>
                     {analyzing ? "Re-running…" : "Refresh"}
