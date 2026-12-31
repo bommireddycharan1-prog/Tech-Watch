@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { generateWithKeyPool } from "@/lib/ai/pool";
+import { generateWithKeyPool, getAIRouting, getOrderedKeyCandidates, SUPPORTED_PROVIDERS } from "@/lib/ai/pool";
 import { liveWebSearch } from "@/lib/tinyfish";
 import { jsonError, verifyOrigin } from "@/lib/security";
 
@@ -332,7 +332,18 @@ export async function POST(req: Request) {
     ),
   ].join("\n");
 
+  const routing = await getAIRouting().catch(() => ({} as Record<string, string | undefined>));
+  const candidates = await getOrderedKeyCandidates(false).catch(() => []);
+  const activeCand = routing.assistant
+    ? candidates.find((c) => c.id === routing.assistant)
+    : candidates[0];
+  const activeProviderName = activeCand
+    ? SUPPORTED_PROVIDERS.find((p) => p.id === activeCand.provider)?.name || activeCand.provider.toUpperCase()
+    : "TECH WATCH Local Fallback";
+  const activeModelName = activeCand?.model || "local";
+
   const systemPrompt = `You are TechBot, a natural, warm, human-sounding voice assistant controlling the entire TECH WATCH platform.
+IDENTITY: For the TechBot Voice Assistant, you are currently powered by ${activeProviderName} using model "${activeModelName}"${activeCand?.label ? ` (key: "${activeCand.label}")` : ""}. If the user asks which AI or model you are using (for example Gemini vs NVIDIA), answer clearly and truthfully with "${activeProviderName}" and "${activeModelName}".
 RULES:
 1. Automatically reply in the EXACT SAME LANGUAGE the user spoke (Telugu, Hindi, Tamil, English, etc.).
 2. Match your answer length naturally to the question:

@@ -235,6 +235,8 @@ export function TechBotAssistant() {
   const liveAudioCtxRef = useRef<AudioContext | null>(null);
   const livePlayHeadRef = useRef(0);
   const liveSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const liveTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bargeInCooldownUntilRef = useRef(0);
   const liveFallbackNotifiedRef = useRef(false);
 
   const activeRef = useRef(false);
@@ -277,6 +279,10 @@ export function TechBotAssistant() {
   }, []);
 
   const stopLiveAudio = useCallback(() => {
+    if (liveTurnTimerRef.current) {
+      clearTimeout(liveTurnTimerRef.current);
+      liveTurnTimerRef.current = null;
+    }
     for (const src of liveSourcesRef.current) {
       try {
         src.stop();
@@ -378,25 +384,6 @@ export function TechBotAssistant() {
     }
   }, []);
 
-  const speakShortAck = useCallback((phrase: string, onDone: () => void) => {
-    if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
-      onDone();
-      return;
-    }
-    const myGen = ++speechGenRef.current;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(phrase);
-    utter.lang = sttLangRef.current;
-    utter.rate = 1.08;
-    utter.onend = () => {
-      if (myGen === speechGenRef.current) onDone();
-    };
-    utter.onerror = () => {
-      if (myGen === speechGenRef.current) onDone();
-    };
-    window.speechSynthesis.speak(utter);
-  }, []);
-
   // Dot-style barge-in: real-time hardware-AEC Voice Activity Detection while TechBot speaks (desktop)
   const startBargeInVad = useCallback(() => {
     if (isMobileAndroid()) return;
@@ -408,7 +395,7 @@ export function TechBotAssistant() {
     const loop = () => {
       if (!activeRef.current || pausedRef.current) return;
 
-      if (speakingRef.current) {
+      if (speakingRef.current && Date.now() >= bargeInCooldownUntilRef.current) {
         analyser.getByteTimeDomainData(samples);
         let sumSq = 0;
         for (let i = 0; i < samples.length; i++) {
@@ -421,17 +408,16 @@ export function TechBotAssistant() {
           if (loudSinceRef.current === null) {
             loudSinceRef.current = performance.now();
           } else if (performance.now() - loudSinceRef.current >= BARGE_IN_HOLD_MS) {
-            // Instant Dot-style interruption!
+            // Instant Dot-style interruption: stop all audio immediately and
+            // start SpeechRecognition right away so your first words are NOT dropped.
+            bargeInCooldownUntilRef.current = Date.now() + 900;
             abortInFlight();
             cancelSpeech();
             busyRef.current = false;
             setExpression("listening");
-            const ack = sttLangRef.current === "te-IN" ? "చెప్పండి, వింటున్నాను." : "I'm listening.";
-            speakShortAck(ack, () => {
-              if (activeRef.current && !pausedRef.current && !recRef.current) {
-                startContinuousRecognitionRef.current();
-              }
-            });
+            if (activeRef.current && !pausedRef.current && !recRef.current) {
+              startContinuousRecognitionRef.current();
+            }
           }
         } else {
           loudSinceRef.current = null;
@@ -444,7 +430,7 @@ export function TechBotAssistant() {
     };
 
     vadRafRef.current = requestAnimationFrame(loop);
-  }, [abortInFlight, cancelSpeech, speakShortAck, stopVad]);
+  }, [abortInFlight, cancelSpeech, stopVad]);
 
   const acquireMicAccess = useCallback(async (): Promise<boolean> => {
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -842,7 +828,9 @@ export function TechBotAssistant() {
               systemInstruction: {
                 parts: [
                   {
-                    text: "You are TechBot, the natural voice assistant for TECH WATCH. Reply concisely and warmly in the exact same language the user speaks (English, Telugu, Hindi, Tamil, etc.). You can explain what is on the user's screen and answer AI/technology questions directly.",
+                    text: `You are TechBot, the natural voice assistant for TECH WATCH.
+IDENTITY: For the TechBot Voice Assistant, you are powered by Google Gemini using model "${cfg.model}". If the user asks which AI or model you are using (for example Gemini vs NVIDIA), state clearly that you are using Google Gemini (${cfg.model}).
+Reply concisely and warmly in the exact same language the user speaks (English, Telugu, Hindi, Tamil, etc.). You can explain what is on the user's screen and answer AI/technology questions directly.`,
                   },
                 ],
               },
@@ -890,7 +878,9 @@ export function TechBotAssistant() {
           if (msg.serverContent?.turnComplete) {
             const ctx = liveAudioCtxRef.current;
             const waitMs = ctx ? Math.max(150, (livePlayHeadRef.current - ctx.currentTime) * 1000 + 180) : 200;
-            setTimeout(() => {
+            if (liveTurnTimerRef.current) clearTimeout(liveTurnTimerRef.current);
+            liveTurnTimerRef.current = setTimeout(() => {
+              liveTurnTimerRef.current = null;
               speakingRef.current = false;
               busyRef.current = false;
               if (activeRef.current && !pausedRef.current) {
@@ -1029,6 +1019,7 @@ export function TechBotAssistant() {
 
   const interruptNow = async () => {
     unlockMobileSpeech();
+    bargeInCooldownUntilRef.current = Date.now() + 900;
     abortInFlight();
     cancelSpeech();
     busyRef.current = false;
@@ -1038,12 +1029,8 @@ export function TechBotAssistant() {
     if (!ok) return;
     stopRecognition();
     setExpression("listening");
-    const ack = sttLangRef.current === "te-IN" ? "చెప్పండి." : "I'm listening.";
-    speakShortAck(ack, () => {
-      if (activeRef.current && !pausedRef.current) {
-        startContinuousRecognition();
-      }
-    });
+    // Open mic immediately on interrupt so the user can speak without waiting
+    startContinuousRecognition();
   };
 
   const toggleLanguage = () => {
