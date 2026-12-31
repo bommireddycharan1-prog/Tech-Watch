@@ -173,11 +173,38 @@ export function detectInstantCommandWithReply(raw: string): InstantCommandResult
     return { action: { type: "ingest" }, confirmText: "Running live ingestion now." };
   }
 
-  // Trigger article analysis button quickly
-  if (/\b(analyze|analyse)\s+(this|the\s+article|it|that|this\s+news)\b/i.test(text) || /^(analyze|run\s+analysis)$/i.test(text)) {
+  // Trigger article analysis button quickly (works in modal, /news list, and /search TinyFish results)
+  if (
+    /\b(analyze|analyse)\s*(this|the\s+article|the\s+news|it|that|this\s+news|article)?\b/i.test(text) ||
+    /^(analyze|analyse|run\s+analysis)$/i.test(text)
+  ) {
     return {
-      action: { type: "click_text", target: "Run Analysis" },
+      action: { type: "click_text", target: "__ANALYZE__" },
       confirmText: "Analyzing this article now.",
+    };
+  }
+
+  // Read/listen to open analysis modal
+  if (/\b(listen(\s+all)?|read\s+(this|it|the\s+analysis|aloud))\b/i.test(text)) {
+    return {
+      action: { type: "click_text", target: "Listen All" },
+      confirmText: "Playing the full analysis.",
+    };
+  }
+
+  // Close open modal/dialog
+  if (/\b(close\s*(this|the)?\s*(modal|popup|dialog|article|window)?)\b/i.test(text)) {
+    return {
+      action: { type: "click_text", target: "__CLOSE_MODAL__" },
+      confirmText: "Closing.",
+    };
+  }
+
+  // Save/bookmark visible article
+  if (/\b(save|bookmark)\s+(this|the\s+article|it|this\s+news)\b/i.test(text)) {
+    return {
+      action: { type: "click_text", target: "Save" },
+      confirmText: "Saving to Saved News.",
     };
   }
 

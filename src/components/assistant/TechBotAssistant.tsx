@@ -94,10 +94,40 @@ function splitIntoSpeechChunks(text: string): string[] {
 
 interface LiveConfig {
   enabled: boolean;
+  provider?: string;
   model?: string;
   label?: string;
   apiKey?: string;
   wsUrl?: string;
+}
+
+/**
+ * Picks ONE consistent voice for each language so replies never jump randomly
+ * between male and female voices across turns or sentence chunks.
+ */
+function pickConsistentVoice(targetLang: string): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+
+  const isTe = targetLang.toLowerCase().startsWith("te");
+  if (isTe) {
+    return (
+      voices.find((v) => v.lang.toLowerCase().startsWith("te") && /female|google/i.test(v.name)) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("te")) ||
+      null
+    );
+  }
+
+  // Lock to a consistent natural female English voice whenever available
+  return (
+    voices.find((v) => /google uk english female/i.test(v.name)) ||
+    voices.find((v) => /google.*english.*female|samantha|zira|aria|jenny|neerja|heera/i.test(v.name)) ||
+    voices.find((v) => v.lang.toLowerCase() === "en-in") ||
+    voices.find((v) => v.lang.toLowerCase() === "en-us") ||
+    voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
+    null
+  );
 }
 
 function base64Pcm16ToFloat32(b64: string): Float32Array {
@@ -221,6 +251,7 @@ export function TechBotAssistant() {
   const [muted, setMuted] = useState(false);
   const [sttLang, setSttLang] = useState<"en-IN" | "te-IN">("en-IN");
   const [expression, setExpression] = useState<RobotExpression>("idle");
+  const [activeAiLabel, setActiveAiLabel] = useState<string>("");
   const [spotIndex, setSpotIndex] = useState(0);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
 
@@ -681,6 +712,8 @@ export function TechBotAssistant() {
     stopRecognition();
 
     const isTeluguReply = TELUGU_SCRIPT_RE.test(text);
+    const targetLang = isTeluguReply ? "te-IN" : "en-IN";
+    const lockedVoice = pickConsistentVoice(targetLang);
     const myGen = ++speechGenRef.current;
     window.speechSynthesis.cancel();
     // Always resume in case the browser previously paused speechSynthesis internally
@@ -705,9 +738,10 @@ export function TechBotAssistant() {
       }
 
       const utter = new SpeechSynthesisUtterance(chunks[idx++]);
-      utter.lang = isTeluguReply ? "te-IN" : "en-IN";
-      utter.rate = 1.03;
-      utter.pitch = 1.02;
+      utter.lang = targetLang;
+      if (lockedVoice) utter.voice = lockedVoice;
+      utter.rate = 1.02;
+      utter.pitch = 1.0;
       utter.onend = () => speakNext();
       utter.onerror = () => speakNext();
       window.speechSynthesis.speak(utter);
@@ -718,8 +752,38 @@ export function TechBotAssistant() {
 
   const clickVisibleElementByText = useCallback(
     (label: string) => {
-      const needle = label.toLowerCase().trim();
-      if (!needle) return;
+      const raw = label.trim();
+      if (!raw) return;
+
+      // Special smart target: close open modal/dialog cleanly
+      if (raw === "__CLOSE_MODAL__") {
+        const dialog = document.querySelector("[role='dialog']");
+        const closeBtn = dialog?.querySelector("button[aria-label*='Close' i], button[title*='Close' i]") as HTMLElement | null;
+        if (closeBtn) {
+          closeBtn.click();
+          return;
+        }
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        return;
+      }
+
+      // Special smart target: analyze current open article modal OR first visible News/TinyFish Analyze button
+      if (raw === "__ANALYZE__") {
+        const dialog = document.querySelector("[role='dialog']");
+        const scope = dialog || document;
+        const buttons = Array.from(scope.querySelectorAll("button")) as HTMLElement[];
+        const targetBtn =
+          buttons.find((b) => /\brun\s+analysis\b/i.test(b.textContent || "")) ||
+          buttons.find((b) => /^\s*analyze\s*$/i.test(b.textContent || "")) ||
+          buttons.find((b) => /\brefresh\b/i.test(b.textContent || ""));
+        if (targetBtn && !targetBtn.closest("[data-testid='techbot-topbar']")) {
+          walkToNextSpot();
+          targetBtn.click();
+        }
+        return;
+      }
+
+      const needle = raw.toLowerCase();
       const candidates = Array.from(document.querySelectorAll("button, a"));
       const match = candidates.find((el) => {
         const txt = (el.textContent || "").toLowerCase().trim();
@@ -838,6 +902,11 @@ export function TechBotAssistant() {
       const res = await fetch("/api/assistant/live-config", { cache: "no-store" });
       if (!res.ok) return false;
       const cfg = (await res.json()) as LiveConfig;
+      if (cfg.provider || cfg.model) {
+        setActiveAiLabel(
+          `${(cfg.provider || "AI").toUpperCase()}${cfg.model ? ` · ${cfg.model}` : ""}`
+        );
+      }
       if (!cfg.enabled || !cfg.apiKey || !cfg.wsUrl || !cfg.model) return false;
 
       const ws = new WebSocket(`${cfg.wsUrl}?key=${encodeURIComponent(cfg.apiKey)}`);
@@ -1039,11 +1108,19 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
         });
         const data = (await res.json()) as {
           reply?: string;
+          provider?: string;
+          model?: string;
           expression?: RobotExpression;
           action?: { type?: string; target?: string };
         };
 
         if (ctrl.signal.aborted) return;
+
+        if (data.provider) {
+          setActiveAiLabel(
+            `${data.provider.toUpperCase()}${data.model ? ` · ${data.model}` : ""}`
+          );
+        }
 
         const reply = data.reply || "Done.";
         setHistory((prev) => [
@@ -1187,6 +1264,14 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
                       : "bg-blue-400"
             }`}
           />
+          {activeAiLabel && (
+            <span
+              className="hidden sm:inline-block max-w-[190px] truncate px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25"
+              title={`Assistant AI: ${activeAiLabel}`}
+            >
+              {activeAiLabel}
+            </span>
+          )}
           <button
             onClick={interruptNow}
             className="p-1.5 rounded-full hover:bg-[var(--bg-surface-hover)] text-emerald-500 transition cursor-pointer"

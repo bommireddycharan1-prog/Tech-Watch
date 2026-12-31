@@ -426,6 +426,74 @@ function SearchContent() {
                     </ul>
                   </div>
                 )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {liveAnalysis.whatChanged && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-semibold tw-text-primary">What Changed</p>
+                        <SpeakBtn id="changed" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.whatChanged)} />
+                      </div>
+                      <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">{liveAnalysis.whatChanged}</p>
+                    </div>
+                  )}
+                  {liveAnalysis.whyItMatters && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-semibold tw-text-primary">Why It Matters</p>
+                        <SpeakBtn id="matters" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.whyItMatters)} />
+                      </div>
+                      <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">{liveAnalysis.whyItMatters}</p>
+                    </div>
+                  )}
+                  {liveAnalysis.whoIsAffected && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-semibold tw-text-primary">Who Is Affected</p>
+                        <SpeakBtn id="affected" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.whoIsAffected)} />
+                      </div>
+                      <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">{liveAnalysis.whoIsAffected}</p>
+                    </div>
+                  )}
+                  {liveAnalysis.whatsNext && (
+                    <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-semibold tw-text-primary">What Happens Next</p>
+                        <SpeakBtn id="next" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.whatsNext)} />
+                      </div>
+                      <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">{liveAnalysis.whatsNext}</p>
+                    </div>
+                  )}
+                </div>
+                {liveAnalysis.opportunities && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold tw-text-primary">Opportunities & Practical Takeaways</p>
+                      <SpeakBtn id="opp" activeId={speakingId} onToggle={(id) => speakText(id, liveAnalysis.opportunities)} />
+                    </div>
+                    <p className="text-xs sm:text-sm tw-text-secondary leading-relaxed">{liveAnalysis.opportunities}</p>
+                  </div>
+                )}
+                {liveAnalysis.glossary?.length > 0 && (
+                  <div className="rounded-lg bg-[var(--bg-canvas)]/70 p-3 border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold tw-text-primary">Technical Terms Explained Simply</p>
+                      <SpeakBtn
+                        id="glossary"
+                        activeId={speakingId}
+                        onToggle={(id) =>
+                          speakText(id, liveAnalysis.glossary.map((g) => `${g.term}: ${g.explanation}`).join(". "))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1 text-xs sm:text-sm tw-text-secondary">
+                      {liveAnalysis.glossary.map((g, i) => (
+                        <div key={i}>
+                          <strong className="tw-text-primary">{g.term}:</strong> {g.explanation}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <p className="text-[11px] tw-text-muted italic">{liveAnalysis.confidenceNote}</p>
               </div>
             ) : null}

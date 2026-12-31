@@ -23,14 +23,26 @@ describe("TechBot instant project-control commands", () => {
     });
   });
 
-  it("triggers analyze button on the current article", () => {
+  it("triggers smart analyze, listen all, save, and close commands", () => {
     expect(detectInstantCommand("analyze this article")).toEqual({
       type: "click_text",
-      target: "Run Analysis",
+      target: "__ANALYZE__",
     });
     expect(detectInstantCommand("run analysis")).toEqual({
       type: "click_text",
-      target: "Run Analysis",
+      target: "__ANALYZE__",
+    });
+    expect(detectInstantCommand("listen all")).toEqual({
+      type: "click_text",
+      target: "Listen All",
+    });
+    expect(detectInstantCommand("close this modal")).toEqual({
+      type: "click_text",
+      target: "__CLOSE_MODAL__",
+    });
+    expect(detectInstantCommand("save this article")).toEqual({
+      type: "click_text",
+      target: "Save",
     });
   });
 

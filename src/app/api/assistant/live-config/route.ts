@@ -6,9 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
-    return NextResponse.json({ enabled: false });
-  }
+  const isAdmin = user?.role === "ADMIN";
 
   try {
     const routing = await getAIRouting();
@@ -18,24 +16,42 @@ export async function GET() {
       ? candidates.find((c) => c.id === pinnedId)
       : candidates[0];
 
-    if (!chosen || chosen.provider !== "gemini") {
-      return NextResponse.json({ enabled: false });
+    if (!chosen) {
+      return NextResponse.json({
+        enabled: false,
+        provider: "local",
+        model: "fallback",
+        label: "Local Fallback",
+      });
     }
 
-    const isLiveModel = /-live\b|live-/i.test(chosen.model);
-    if (!isLiveModel) {
-      return NextResponse.json({ enabled: false });
+    const isLiveModel = chosen.provider === "gemini" && /-live\b|live-/i.test(chosen.model);
+
+    // Only expose WebSocket credentials to authenticated ADMIN users when Live WS is enabled
+    if (isAdmin && isLiveModel) {
+      return NextResponse.json({
+        enabled: true,
+        provider: chosen.provider,
+        model: chosen.model,
+        label: chosen.label,
+        apiKey: chosen.apiKey,
+        wsUrl:
+          "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+      });
     }
 
     return NextResponse.json({
-      enabled: true,
+      enabled: false,
+      provider: chosen.provider,
       model: chosen.model,
       label: chosen.label,
-      apiKey: chosen.apiKey,
-      wsUrl:
-        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
     });
   } catch {
-    return NextResponse.json({ enabled: false });
+    return NextResponse.json({
+      enabled: false,
+      provider: "local",
+      model: "fallback",
+      label: "Local Fallback",
+    });
   }
 }
