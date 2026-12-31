@@ -70,7 +70,12 @@ export function detectInstantCommandWithReply(raw: string): InstantCommandResult
   if (!text) return null;
 
   // Immediate stop-talking interrupt command -> switch straight to listening
-  if (/^(stop|stop\s+talking|stop\s+speaking|wait|quiet|hold\s+on|be\s+quiet)[.!?]*$/i.test(text)) {
+  if (
+    /^(?:hey\s+|ok\s+|please\s+)?(stop|stop\s+talking|stop\s+speaking|stop\s+now|wait|quiet|hold\s+on|be\s+quiet|hush|shut\s+up|ఆగు|ఆపండి)[.!?,\s]*$/i.test(
+      text
+    ) ||
+    /\b(stop\s+talking|stop\s+speaking|stop\s+now)\b/i.test(text)
+  ) {
     return {
       action: { type: "stop_speaking" },
       confirmText: "",

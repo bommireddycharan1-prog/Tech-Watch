@@ -54,9 +54,9 @@ const ROAM_SPOTS = [
 
 // Silence window after you stop speaking before sending your complete turn
 const TURN_SILENCE_MS = 1050;
-// Sustained echo-cancelled voice energy threshold while robot is talking to trigger Dot-style barge-in
-const BARGE_IN_RMS_THRESHOLD = 0.042;
-const BARGE_IN_HOLD_MS = 180;
+// Ultra-responsive barge-in threshold: even a single spoken word while robot is talking interrupts immediately
+const BARGE_IN_RMS_THRESHOLD = 0.032;
+const BARGE_IN_HOLD_MS = 120;
 // Ignore repeated identical transcripts inside this window (prevents TV/room audio loops)
 const DEDUP_WINDOW_MS = 4500;
 
@@ -497,6 +497,9 @@ export function TechBotAssistant() {
 
     // Desktop: keep a single hardware echo-cancelled stream alive for true voice barge-in
     if (streamRef.current && streamRef.current.active) {
+      if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+        audioCtxRef.current.resume().catch(() => {});
+      }
       startBargeInVad();
       return true;
     }
@@ -1249,7 +1252,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
       {active && (
         <div
           data-testid="techbot-topbar"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] max-w-[96vw] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-cyan-500/40 shadow-2xl"
         >
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300 ${
@@ -1266,7 +1269,8 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
           />
           {activeAiLabel && (
             <span
-              className="hidden sm:inline-block max-w-[190px] truncate px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25"
+              data-testid="techbot-ai-badge"
+              className="inline-block max-w-[105px] sm:max-w-[190px] truncate px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/25 shrink-0"
               title={`Assistant AI: ${activeAiLabel}`}
             >
               {activeAiLabel}
