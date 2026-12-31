@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { HeroSpotlightSlider } from "@/components/dashboard/HeroSpotlightSlider";
 import Link from "next/link";
 import {
   Activity,
@@ -11,9 +12,7 @@ import {
   Flame,
   Package,
   Radar,
-  RefreshCw,
   ShieldAlert,
-  Sparkles,
   Star,
   TrendingUp,
   Database,
@@ -29,7 +28,7 @@ import {
   Tooltip,
   Cell,
 } from "recharts";
-import { Badge, Button, Card, EmptyState, Skeleton, StatCard } from "@/components/ui/primitives";
+import { Badge, Card, EmptyState, Skeleton, StatCard } from "@/components/ui/primitives";
 import { formatContextWindow, formatNumber, formatPricePerMillion, formatRelativeTime } from "@/lib/utils";
 import { useApp } from "@/components/providers/AppProviders";
 
@@ -222,44 +221,20 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Executive Hero */}
-      <section className="tw-gradient-hero rounded-2xl p-6 sm:p-8 border border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-2.5 max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="cyan">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-              Global Technology Intelligence
-            </Badge>
-            <Badge tone={data?.aiStatus.configured ? "emerald" : "amber"}>
-              {data?.aiStatus.configured
-                ? `AI: ${data.aiStatus.activeProvider.toUpperCase()} (${data.aiStatus.model})`
-                : "AI Provider: Inactive (Add key in Settings)"}
-            </Badge>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight tw-text-primary">
-            Monitor the Present. Understand the Changes.{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-cyan-300">
-              Discover the Future.
-            </span>
-          </h1>
-          <p className="text-sm tw-text-secondary">
-            Real-time intelligence collected from official AI labs, GitHub API, arXiv, security advisories, and public model catalogs — with zero fabricated data.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link href="/research">
-            <Button size="lg">
-              <Sparkles className="w-4 h-4" /> Ask Research Engine
-            </Button>
-          </Link>
-          {user?.role === "ADMIN" && (
-            <Button variant="secondary" size="lg" onClick={handleIngest} disabled={ingesting}>
-              <RefreshCw className={`w-4 h-4 ${ingesting ? "animate-spin" : ""}`} />
-              {ingesting ? "Collecting…" : "Run Live Ingestion"}
-            </Button>
-          )}
-        </div>
-      </section>
+      {/* Interactive Hero Spotlight Slider (Real Live Data) */}
+      <HeroSpotlightSlider
+        aiStatus={data?.aiStatus}
+        totalArticles={data?.stats.totalDevelopments ?? 0}
+        activeSources={data?.stats.activeSources ?? 0}
+        totalModels={data?.stats.aiModels ?? 0}
+        importantAlerts={data?.stats.importantAlerts ?? 0}
+        latestArticle={data?.latestArticles?.[0]}
+        topTrend={data?.trending?.trends?.[0]}
+        latestRisk={data?.latestRisks?.[0]}
+        isAdmin={user?.role === "ADMIN"}
+        ingesting={ingesting}
+        onIngest={handleIngest}
+      />
 
       {/* Core AI Focus Quick Bar */}
       <section className="flex flex-wrap items-center gap-2">
