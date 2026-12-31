@@ -38,6 +38,15 @@ export async function POST(req: Request) {
     return NextResponse.json(summary);
   }
 
+  // For automated cron callers (e.g. cron-job.org with a 30s timeout), respond immediately
+  // and run ingestion + 48h cleanup in the background so cron never times out.
+  if (isValidCron) {
+    runAllSourcesIngestion()
+      .then(() => cleanupExpiredRecords(48))
+      .catch(() => {});
+    return NextResponse.json({ ok: true, status: "started" }, { status: 202 });
+  }
+
   const outcome = await runAllSourcesIngestion();
   const cleanup = await cleanupExpiredRecords(48).catch(() => null);
   await writeAuditLog({
