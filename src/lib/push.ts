@@ -31,6 +31,7 @@ export interface PushPayload {
   title: string;
   body: string;
   url?: string;
+  tag?: string;
 }
 
 export async function sendPushToUser(userId: string, payload: PushPayload): Promise<{
@@ -51,6 +52,7 @@ export async function sendPushToUser(userId: string, payload: PushPayload): Prom
     title: payload.title.slice(0, 120),
     body: payload.body.slice(0, 240),
     url: payload.url || "/notifications",
+    tag: payload.tag || `tw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   });
 
   await Promise.all(

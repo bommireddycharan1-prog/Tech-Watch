@@ -429,6 +429,89 @@ export function TechBotAssistant() {
     }
   }, []);
 
+  // Sequential mobile-safe barge-in: open echo-cancelled VAD ONLY while TTS is playing
+  // (when SpeechRecognition is stopped), and release the raw track before reopening SpeechRecognition.
+  const startMobileSpeakingVad = useCallback(async () => {
+    if (!isMobileDevice()) return;
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    if (streamRef.current || !speakingRef.current || !activeRef.current || pausedRef.current) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!speakingRef.current || !activeRef.current || pausedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        return;
+      }
+
+      const ctx = new AudioCtx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+
+      const samples = new Uint8Array(analyser.fftSize);
+      const loop = () => {
+        if (!activeRef.current || pausedRef.current || !speakingRef.current) {
+          releaseMicStream();
+          return;
+        }
+        if (Date.now() >= bargeInCooldownUntilRef.current) {
+          analyser.getByteTimeDomainData(samples);
+          let sumSq = 0;
+          for (let i = 0; i < samples.length; i++) {
+            const norm = (samples[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / samples.length);
+          if (rms >= BARGE_IN_RMS_THRESHOLD) {
+            if (loudSinceRef.current === null) {
+              loudSinceRef.current = performance.now();
+            } else if (performance.now() - loudSinceRef.current >= BARGE_IN_HOLD_MS) {
+              bargeInCooldownUntilRef.current = Date.now() + 900;
+              abortInFlight();
+              cancelSpeech();
+              releaseMicStream();
+              busyRef.current = false;
+              setExpression("listening");
+              // Brief AudioFlinger settle delay on Android before opening SpeechRecognition
+              setTimeout(() => {
+                if (activeRef.current && !pausedRef.current && !recRef.current && !speakingRef.current) {
+                  startContinuousRecognitionRef.current();
+                }
+              }, 260);
+              return;
+            }
+          } else {
+            loudSinceRef.current = null;
+          }
+        }
+        vadRafRef.current = requestAnimationFrame(loop);
+      };
+      vadRafRef.current = requestAnimationFrame(loop);
+    } catch {
+      // Silently ignore if mobile browser denies concurrent VAD during TTS
+    }
+  }, [abortInFlight, cancelSpeech, releaseMicStream]);
+
   // Dot-style barge-in: real-time hardware-AEC Voice Activity Detection while TechBot speaks (desktop)
   const startBargeInVad = useCallback(() => {
     if (isMobileDevice()) return;
@@ -728,15 +811,26 @@ export function TechBotAssistant() {
     speakingRef.current = true;
     setExpression("talking");
 
+    // Start hands-free barge-in listener on mobile too (safe because SpeechRecognition is stopped)
+    if (isMobileDevice()) {
+      startMobileSpeakingVad().catch(() => {});
+    }
+
     let idx = 0;
     const speakNext = () => {
       if (myGen !== speechGenRef.current || !activeRef.current || pausedRef.current) {
         speakingRef.current = false;
+        if (isMobileDevice()) releaseMicStream();
         return;
       }
       if (idx >= chunks.length) {
         speakingRef.current = false;
-        onDone();
+        if (isMobileDevice()) {
+          releaseMicStream();
+          setTimeout(() => onDone(), 260);
+        } else {
+          onDone();
+        }
         return;
       }
 
@@ -751,7 +845,7 @@ export function TechBotAssistant() {
     };
 
     speakNext();
-  }, [stopRecognition]);
+  }, [releaseMicStream, startMobileSpeakingVad, stopRecognition]);
 
   const clickVisibleElementByText = useCallback(
     (label: string) => {

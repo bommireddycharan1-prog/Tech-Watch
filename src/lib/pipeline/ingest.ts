@@ -62,6 +62,7 @@ async function notifyUsersOfEvent(params: {
         title: params.title,
         body: params.message,
         url: params.linkUrl || "/notifications",
+        tag: params.dedupeKey,
       }).catch(() => {});
     } catch {
       // Ignore duplicate notification race

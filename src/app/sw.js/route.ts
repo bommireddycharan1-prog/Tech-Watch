@@ -22,6 +22,7 @@ self.addEventListener("push", (event) => {
     title: "TECH WATCH Alert",
     body: "A new technology intelligence alert is available.",
     url: "/notifications",
+    tag: "tech-watch-alert",
   };
 
   if (event.data) {
@@ -31,6 +32,7 @@ self.addEventListener("push", (event) => {
         title: parsed.title || payload.title,
         body: parsed.body || payload.body,
         url: parsed.url || payload.url,
+        tag: parsed.tag || parsed.url || payload.tag,
       };
     } catch {
       payload.body = event.data.text() || payload.body;
@@ -42,7 +44,7 @@ self.addEventListener("push", (event) => {
       body: payload.body,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      tag: payload.url || "tech-watch-alert",
+      tag: payload.tag,
       renotify: true,
       data: { url: payload.url || "/notifications" },
     })
