@@ -188,6 +188,36 @@ export async function runSingleSourceIngestion(sourceId: string): Promise<Source
           created++;
           recentTitles.unshift({ id: saved.id, title: saved.title });
 
+          // Notify every user immediately (in-app Alert Centre + mobile Web Push)
+          // with a crisp 2-line "What / Why" summary for every brand-new article.
+          const whatLine = (
+            /trending on hacker news/i.test(item.summary) || item.summary.trim().length < 25
+              ? item.title
+              : item.summary
+          )
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 170);
+          const whyLine =
+            importance.level === "CRITICAL"
+              ? "Major urgent update — may impact security, outages, or critical tools."
+              : /\b(down|outage|breach|hack|leak|cve|vulnerab)/i.test(item.title)
+                ? "Service issue or security risk worth checking right away."
+                : /\b(launch|release|announc|new model|update|pricing|free)/i.test(item.title)
+                  ? "New product, model, or pricing change you may want to track."
+                  : entities.length > 0
+                    ? `Involves ${entities.slice(0, 3).join(", ")} — relevant to your AI & tech feed.`
+                    : `Fresh story from ${item.sourceName}.`;
+
+          await notifyUsersOfEvent({
+            type: "NEWS",
+            title: item.title,
+            message: `What: ${whatLine}\nWhy: ${whyLine}`,
+            linkUrl: `/news?q=${encodeURIComponent(item.title.slice(0, 48))}`,
+            severity: importance.level === "CRITICAL" ? "CRITICAL" : importance.level === "HIGH" ? "WARNING" : "INFO",
+            dedupeKey: `article:${contentHash}`,
+          });
+
           // Also create a Product record if clearly an official launch announcement
           if (
             /\b(launches?|introduc(?:es?|ing)|unveils?|releases?)\b/i.test(item.title) &&
