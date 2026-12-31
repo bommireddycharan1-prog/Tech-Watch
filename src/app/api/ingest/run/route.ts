@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { runAllSourcesIngestion, runSingleSourceIngestion } from "@/lib/pipeline/ingest";
+import { cleanupExpiredRecords } from "@/lib/retention";
 import { getEnv } from "@/lib/env";
 import { jsonError, verifyOrigin } from "@/lib/security";
 import { writeAuditLog } from "@/lib/audit";
@@ -38,11 +39,12 @@ export async function POST(req: Request) {
   }
 
   const outcome = await runAllSourcesIngestion();
+  const cleanup = await cleanupExpiredRecords(48).catch(() => null);
   await writeAuditLog({
     userId: actorUserId,
     action: "INGEST_ALL_SOURCES",
     resource: "Source",
-    details: outcome.totals,
+    details: { ...outcome.totals, cleanup },
   });
   return NextResponse.json(outcome);
 }

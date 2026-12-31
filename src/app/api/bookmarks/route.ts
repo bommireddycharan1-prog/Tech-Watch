@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
 import { bookmarkCreateSchema } from "@/lib/validators";
 import { jsonError, verifyOrigin } from "@/lib/security";
+import { deleteArticleIfUnsavedAndExpired } from "@/lib/retention";
 
 export const dynamic = "force-dynamic";
 
@@ -73,12 +74,29 @@ export async function DELETE(req: Request) {
   const entityId = searchParams.get("entityId");
   const entityType = searchParams.get("entityType");
 
+  const removedArticleIds: string[] = [];
+
   if (id) {
+    const existing = await prisma.bookmark.findFirst({
+      where: { id, userId: user.id },
+      select: { entityType: true, entityId: true },
+    });
     await prisma.bookmark.deleteMany({ where: { id, userId: user.id } });
+    if (existing?.entityType === "ARTICLE") {
+      removedArticleIds.push(existing.entityId);
+    }
   } else if (entityId && entityType) {
     await prisma.bookmark.deleteMany({ where: { entityId, entityType, userId: user.id } });
+    if (entityType === "ARTICLE") {
+      removedArticleIds.push(entityId);
+    }
   } else {
     return jsonError("Provide id or entityType+entityId", 400);
+  }
+
+  // If no other user saved the article and it's older than 48h, delete it permanently from DB
+  for (const artId of removedArticleIds) {
+    await deleteArticleIfUnsavedAndExpired(artId, 48).catch(() => {});
   }
 
   return NextResponse.json({ ok: true });

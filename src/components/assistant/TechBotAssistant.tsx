@@ -792,7 +792,7 @@ export function TechBotAssistant() {
   );
 
   const playLivePcmChunk = useCallback((b64: string) => {
-    if (liveTurnAbortedRef.current || mutedRef.current || typeof window === "undefined") return;
+    if (!activeRef.current || pausedRef.current || liveTurnAbortedRef.current || mutedRef.current || typeof window === "undefined") return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -1081,6 +1081,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
 
   const activateAssistant = async () => {
     unlockMobileSpeech();
+    quickEndCountRef.current = 0;
     setActive(true);
     setPaused(false);
     activeRef.current = true;
@@ -1095,6 +1096,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
 
   const interruptNow = async () => {
     unlockMobileSpeech();
+    quickEndCountRef.current = 0;
     bargeInCooldownUntilRef.current = Date.now() + 900;
     abortInFlight();
     cancelSpeech();
@@ -1113,6 +1115,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
     const next: "en-IN" | "te-IN" = sttLangRef.current === "en-IN" ? "te-IN" : "en-IN";
     setSttLang(next);
     sttLangRef.current = next;
+    quickEndCountRef.current = 0;
     if (activeRef.current && !pausedRef.current) {
       abortInFlight();
       cancelSpeech();

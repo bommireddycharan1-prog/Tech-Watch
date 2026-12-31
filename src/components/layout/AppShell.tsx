@@ -51,6 +51,7 @@ const CORE_NAV: NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/ai-centre", label: "AI Models", icon: Brain },
   { href: "/news", label: "AI & Tech News", icon: Newspaper },
+  { href: "/watchlists", label: "Saved News", icon: Bookmark },
   { href: "/research", label: "Research Engine", icon: Sparkles },
   { href: "/notifications", label: "Alerts", icon: Bell },
   { href: "/settings", label: "Settings", icon: Settings },

@@ -36,7 +36,7 @@ const PAGE_ALIASES: Array<{ path: string; label: string; patterns: RegExp[] }> =
   { path: "/opportunities", label: "Opportunities", patterns: [/\b(opportunit(y|ies)|ideas?)\b/i] },
   { path: "/research", label: "Research Engine", patterns: [/\b(research engine|research page|research tab)\b/i] },
   { path: "/agents", label: "Research Agents", patterns: [/\b(agents?|research agents?)\b/i] },
-  { path: "/watchlists", label: "Watchlists", patterns: [/\b(watchlists?|saved|bookmarks?)\b/i] },
+  { path: "/watchlists", label: "Saved News", patterns: [/\b(watchlists?|saved(\s+news|\s+articles?)?|bookmarks?)\b/i] },
   { path: "/notifications", label: "Alerts", patterns: [/\b(notifications?|alerts?)\b/i] },
   { path: "/search", label: "Global Search", patterns: [/\b(search page|global search)\b/i] },
   { path: "/settings", label: "Settings", patterns: [/\b(settings?|preferences?|api keys?)\b/i] },

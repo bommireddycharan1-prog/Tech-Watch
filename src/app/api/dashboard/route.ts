@@ -3,11 +3,15 @@ import { prisma } from "@/lib/db";
 import { getAIStatusInfo } from "@/lib/env";
 import { getOrderedKeyCandidates } from "@/lib/ai/pool";
 import { safeJsonParse, todayIsoDate } from "@/lib/utils";
+import { maybeAutoRefreshAndCleanup } from "@/lib/retention";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
+    // Automatically run 48h retention cleanup & background live ingestion (with cooldowns)
+    maybeAutoRefreshAndCleanup();
+
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
@@ -41,7 +45,7 @@ export async function GET() {
       prisma.article.findMany({
         where: { isDuplicateOf: null },
         orderBy: [{ publishedAt: "desc" }],
-        take: 12,
+        take: 10,
         include: {
           category: { select: { slug: true, name: true, color: true } },
           company: { select: { slug: true, name: true } },
