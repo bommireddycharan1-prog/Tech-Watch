@@ -138,15 +138,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Brand */}
       <div className={cn("flex items-center gap-3 h-16 px-4 border-b border-[var(--border-subtle)] shrink-0", collapsed && "justify-center px-2")}>
         <Link href="/" className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
-            <Activity className="w-4 h-4 text-slate-950 stroke-[2.5]" />
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 via-blue-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/30 ring-1 ring-white/20 shrink-0">
+            <Activity className="w-4.5 h-4.5 text-white stroke-[2.5]" />
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight tw-text-primary leading-none">
-                TECH <span className="text-blue-400">WATCH</span>
+              <div className="flex items-center gap-1.5 leading-none">
+                <span className="text-sm font-extrabold tracking-tight tw-text-primary">
+                  TECH <span className="text-blue-400">WATCH</span>
+                </span>
+                <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-gradient-to-r from-blue-500/20 to-cyan-500/20 text-cyan-400 border border-cyan-500/30 leading-none">
+                  MAX
+                </span>
               </div>
-              <div className="text-[10px] font-mono tw-text-muted tracking-wider mt-0.5 truncate">
+              <div className="text-[10px] font-mono tw-text-muted tracking-widest mt-1 truncate">
                 INTELLIGENCE OS
               </div>
             </div>
@@ -175,13 +180,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href={item.href}
                     title={collapsed ? item.label : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition relative",
+                      "flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 relative",
                       collapsed && "justify-center px-2",
                       active
-                        ? "bg-blue-600/15 text-blue-400 border border-blue-500/25"
+                        ? "bg-gradient-to-r from-blue-600/20 via-blue-600/10 to-transparent text-blue-400 border border-blue-500/30 shadow-sm shadow-blue-950/30"
                         : "tw-text-secondary hover:bg-[var(--bg-surface-hover)] hover:tw-text-primary border border-transparent"
                     )}
                   >
+                    {active && !collapsed && (
+                      <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-gradient-to-b from-blue-400 to-cyan-400" />
+                    )}
                     <Icon className="w-4 h-4 shrink-0" />
                     {!collapsed && <span className="truncate">{item.label}</span>}
                     {!collapsed && item.href === "/notifications" && unreadCount > 0 && (

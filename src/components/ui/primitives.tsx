@@ -181,14 +181,14 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-      <div className="space-y-1">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-[var(--border-subtle)]">
+      <div className="space-y-1.5 border-l-2 border-blue-500/70 pl-3.5">
         {eyebrow && (
-          <p className="text-[11px] font-mono uppercase tracking-widest text-blue-400">
+          <p className="text-[11px] font-mono font-semibold uppercase tracking-widest text-blue-400">
             {eyebrow}
           </p>
         )}
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight tw-text-primary">
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight tw-text-primary">
           {title}
         </h1>
         <p className="text-sm tw-text-secondary max-w-2xl">{description}</p>
@@ -212,26 +212,35 @@ export function StatCard({
   tone?: "blue" | "cyan" | "emerald" | "amber" | "rose" | "violet";
 }) {
   const iconColors = {
-    blue: "bg-blue-500/12 text-blue-400",
-    cyan: "bg-cyan-500/12 text-cyan-400",
-    emerald: "bg-emerald-500/12 text-emerald-400",
-    amber: "bg-amber-500/12 text-amber-400",
-    rose: "bg-rose-500/12 text-rose-400",
-    violet: "bg-violet-500/12 text-violet-400",
+    blue: "bg-gradient-to-br from-blue-500/20 to-blue-600/10 text-blue-400 border border-blue-500/25",
+    cyan: "bg-gradient-to-br from-cyan-500/20 to-cyan-600/10 text-cyan-400 border border-cyan-500/25",
+    emerald: "bg-gradient-to-br from-emerald-500/20 to-emerald-600/10 text-emerald-400 border border-emerald-500/25",
+    amber: "bg-gradient-to-br from-amber-500/20 to-amber-600/10 text-amber-400 border border-amber-500/25",
+    rose: "bg-gradient-to-br from-rose-500/20 to-rose-600/10 text-rose-400 border border-rose-500/25",
+    violet: "bg-gradient-to-br from-violet-500/20 to-violet-600/10 text-violet-400 border border-violet-500/25",
+  };
+  const stripeColors = {
+    blue: "bg-gradient-to-r from-blue-500 to-cyan-400",
+    cyan: "bg-gradient-to-r from-cyan-500 to-blue-400",
+    emerald: "bg-gradient-to-r from-emerald-500 to-teal-400",
+    amber: "bg-gradient-to-r from-amber-500 to-orange-400",
+    rose: "bg-gradient-to-r from-rose-500 to-pink-400",
+    violet: "bg-gradient-to-r from-violet-500 to-indigo-400",
   };
   return (
-    <Card className="p-4 sm:p-5 flex flex-col gap-3" hover>
+    <Card className="p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden tw-card-accent hover:-translate-y-0.5" hover>
+      <span className={cn("absolute inset-x-0 top-0 h-[2px] opacity-70", stripeColors[tone])} />
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium tw-text-secondary">{label}</span>
-        <span className={cn("w-8 h-8 rounded-xl flex items-center justify-center shrink-0", iconColors[tone])}>
+        <span className="text-[11px] font-mono font-semibold uppercase tracking-wider tw-text-muted">{label}</span>
+        <span className={cn("w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm", iconColors[tone])}>
           {icon}
         </span>
       </div>
       <div>
-        <div className="text-2xl font-bold font-mono tracking-tight tw-text-primary">
+        <div className="text-3xl font-extrabold font-mono tracking-tight tw-text-primary tw-tabular">
           {value}
         </div>
-        {sublabel && <p className="text-[11px] tw-text-muted mt-0.5">{sublabel}</p>}
+        {sublabel && <p className="text-[11px] tw-text-secondary mt-1">{sublabel}</p>}
       </div>
     </Card>
   );
