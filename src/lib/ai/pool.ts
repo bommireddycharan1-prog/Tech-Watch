@@ -73,10 +73,11 @@ export const SUPPORTED_PROVIDERS = [
     name: "Groq",
     defaultModel: "llama-3.3-70b-versatile",
     recommendedModels: [
-      "llama-3.3-70b-versatile",
       "llama-3.1-8b-instant",
-      "mixtral-8x7b-32768",
-      "gemma2-9b-it",
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
+      "meta-llama/llama-4-scout-17b-16e-instruct",
+      "llama-3.3-70b-versatile",
     ],
     defaultBaseUrl: "https://api.groq.com/openai/v1",
     needsAccountId: false,
@@ -392,52 +393,79 @@ export async function generateWithKeyPool(params: {
         throw new Error(errors.join(" | ") || "Gemini returned empty response");
       } else {
         const base = (cand.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
-        const payload: Record<string, unknown> = {
-          model: cand.model,
-          temperature: params.jsonMode ? 0.2 : 0.35,
-          messages: [
-            { role: "system", content: params.system },
-            { role: "user", content: params.user },
-          ],
-        };
-        // NVIDIA NIM / some OpenAI-compatible models reject response_format for certain models,
-        // so only pass it for OpenAI and Groq.
-        if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq")) {
-          payload.response_format = { type: "json_object" };
-        }
-        let res: Response;
-        try {
-          res = await fetch(`${base}/chat/completions`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${cand.apiKey}`,
-            },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(60_000),
-          });
-        } catch (fetchErr) {
-          const isTimeout =
-            fetchErr instanceof Error &&
-            (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError" || /timeout|abort/i.test(fetchErr.message));
-          if (isTimeout) {
-            throw new Error(
-              `${cand.provider.toUpperCase()} (${cand.model}) timed out after 60s — try a faster model like meta/llama-3.3-70b-instruct`
-            );
+        // For Groq, if the selected model returns 404 (deprecated/unavailable on account),
+        // automatically retry current Groq models on the SAME key so strict routing still works.
+        const modelCandidates =
+          cand.provider === "groq"
+            ? Array.from(
+                new Set([
+                  cand.model,
+                  "llama-3.1-8b-instant",
+                  "openai/gpt-oss-120b",
+                  "openai/gpt-oss-20b",
+                  "meta-llama/llama-4-scout-17b-16e-instruct",
+                ])
+              )
+            : [cand.model];
+
+        let usedModel = cand.model;
+        let lastOpenAiErr = "";
+        for (const mName of modelCandidates) {
+          usedModel = mName;
+          const payload: Record<string, unknown> = {
+            model: mName,
+            temperature: params.jsonMode ? 0.2 : 0.35,
+            messages: [
+              { role: "system", content: params.system },
+              { role: "user", content: params.user },
+            ],
+          };
+          if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq")) {
+            payload.response_format = { type: "json_object" };
           }
-          throw fetchErr;
+          let res: Response;
+          try {
+            res = await fetch(`${base}/chat/completions`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${cand.apiKey}`,
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(60_000),
+            });
+          } catch (fetchErr) {
+            const isTimeout =
+              fetchErr instanceof Error &&
+              (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError" || /timeout|abort/i.test(fetchErr.message));
+            if (isTimeout) {
+              throw new Error(
+                `${cand.provider.toUpperCase()} (${mName}) timed out after 60s — try a faster model like meta/llama-3.3-70b-instruct`
+              );
+            }
+            throw fetchErr;
+          }
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => "");
+            lastOpenAiErr = `${cand.provider} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`;
+            if (cand.provider === "groq" && res.status === 404) {
+              continue;
+            }
+            throw new Error(lastOpenAiErr);
+          }
+          const data = (await res.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          text = data.choices?.[0]?.message?.content?.trim() || "";
+          if (!text) {
+            throw new Error(`${cand.provider} returned empty response`);
+          }
+          break;
         }
-        if (!res.ok) {
-          const errBody = await res.text().catch(() => "");
-          throw new Error(`${cand.provider} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`);
-        }
-        const data = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        text = data.choices?.[0]?.message?.content?.trim() || "";
         if (!text) {
-          throw new Error(`${cand.provider} returned empty response`);
+          throw new Error(lastOpenAiErr || `${cand.provider} returned empty response`);
         }
+        cand.model = usedModel;
       }
 
       if (!cand.isEnv) {

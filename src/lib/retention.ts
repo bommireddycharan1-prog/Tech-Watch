@@ -48,7 +48,29 @@ export async function cleanupExpiredRecords(retentionHours = 48): Promise<Cleanu
     },
   });
 
-  // 4. Trim old SourceRun logs (> 7 days) so DB storage stays lean
+  // 4. Delete notifications older than 48 hours AND keep only the 20 most recent per user
+  await prisma.notification.deleteMany({
+    where: { createdAt: { lt: cutoff } },
+  });
+  const notifUsers = await prisma.notification.findMany({
+    distinct: ["userId"],
+    select: { userId: true },
+  });
+  for (const { userId } of notifUsers) {
+    const extra = await prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      skip: 20,
+      select: { id: true },
+    });
+    if (extra.length > 0) {
+      await prisma.notification.deleteMany({
+        where: { id: { in: extra.map((e) => e.id) } },
+      });
+    }
+  }
+
+  // 5. Trim old SourceRun logs (> 7 days) so DB storage stays lean
   const delRuns = await prisma.sourceRun.deleteMany({
     where: { startedAt: { lt: logCutoff } },
   });

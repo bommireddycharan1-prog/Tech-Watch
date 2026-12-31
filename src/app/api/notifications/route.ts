@@ -12,7 +12,7 @@ export async function GET() {
     prisma.notification.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: "desc" },
-      take: 60,
+      take: 20,
     }),
     prisma.notification.count({ where: { userId: user.id, isRead: false } }),
   ]);
