@@ -2,6 +2,7 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 import { X } from "lucide-react";
 
 export function Button({
@@ -249,11 +250,13 @@ export function Modal({
   size?: "md" | "lg" | "xl";
   children: React.ReactNode;
 }) {
+  useScrollLock(open);
+
   if (!open) return null;
   const widths = { md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" };
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm overscroll-none"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -272,7 +275,7 @@ export function Modal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
+        <div className="p-5 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>
   );

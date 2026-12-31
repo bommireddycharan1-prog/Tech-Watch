@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/components/providers/AppProviders";
+import { useScrollLock } from "@/lib/use-scroll-lock";
 import { TechBotAssistant } from "@/components/assistant/TechBotAssistant";
 
 interface NavItem {
@@ -85,6 +86,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  useScrollLock(mobileOpen);
   const [searchQuery, setSearchQuery] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
@@ -254,9 +256,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile sidebar drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-64 max-w-[82vw] tw-sidebar h-full z-10 shadow-2xl">
+        <div className="fixed inset-0 z-50 lg:hidden flex overscroll-none">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm touch-none" onClick={() => setMobileOpen(false)} />
+          <aside className="relative w-64 max-w-[82vw] tw-sidebar h-full z-10 shadow-2xl overflow-y-auto overscroll-contain">
             <button
               onClick={() => setMobileOpen(false)}
               className="absolute top-4 right-3 p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] tw-text-secondary"
