@@ -90,22 +90,36 @@ ${(input.content || "").slice(0, 24000)}`,
 
   if (poolResult?.text) {
     const parsed = parseJsonFromLLM(poolResult.text);
+    const hasRealContent = Boolean(
+      parsed.summary ||
+        parsed.implications ||
+        (parsed.keyPoints && parsed.keyPoints.length > 0) ||
+        parsed.whatChanged ||
+        parsed.whyItMatters
+    );
+
+    if (!hasRealContent) {
+      const fallback = buildDeterministicAnalysis(input);
+      fallback.confidenceNote = `${poolResult.provider.toUpperCase()} (${poolResult.model}) returned an empty or unparseable response. Showing extracted source text instead.`;
+      return fallback;
+    }
+
     return {
       method: "AI",
       provider: poolResult.provider,
       model: poolResult.model,
-      summary: parsed.summary || input.summary,
+      summary: parsed.summary || "",
       keyPoints: parsed.keyPoints || [],
-      whatChanged: parsed.whatChanged || "See original announcement for full change details.",
-      whyItMatters: parsed.whyItMatters || "Monitor impact on relevant AI and software teams.",
-      whoIsAffected: parsed.whoIsAffected || "Technology teams monitoring this domain.",
-      whatsNext: parsed.whatsNext || "Track official follow-up updates.",
+      whatChanged: parsed.whatChanged || "",
+      whyItMatters: parsed.whyItMatters || "",
+      whoIsAffected: parsed.whoIsAffected || "",
+      whatsNext: parsed.whatsNext || "",
       glossary: parsed.glossary || [],
-      opportunities: parsed.opportunities || "Evaluate practical implications against your roadmap.",
-      implications: parsed.implications || parsed.whyItMatters || "",
+      opportunities: parsed.opportunities || "",
+      implications: parsed.implications || "",
       confidenceNote:
         parsed.confidenceNote ||
-        `Analyzed by ${poolResult.provider} (${poolResult.model}${poolResult.label ? ` • ${poolResult.label}` : ""}). Verify claims against the original source.`,
+        `Analyzed live by ${poolResult.provider} (${poolResult.model}${poolResult.label ? ` • ${poolResult.label}` : ""}).`,
     };
   }
 

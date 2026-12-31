@@ -420,7 +420,10 @@ export async function generateWithKeyPool(params: {
               { role: "user", content: params.user },
             ],
           };
-          if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq")) {
+          // Reasoning models (e.g. openai/gpt-oss-*, deepseek-r1) can return empty/broken JSON
+          // when forced into response_format: json_object.
+          const isReasoningModel = /gpt-oss|deepseek-r1|qwq|o1-|o3-/i.test(mName);
+          if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq") && !isReasoningModel) {
             payload.response_format = { type: "json_object" };
           }
           let res: Response;

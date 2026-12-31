@@ -99,8 +99,28 @@ export async function fetchArticlePageText(rawUrl: string, maxChars = 28000): Pr
         ? `${metaDesc}\n\n${cleaned}`
         : cleaned;
 
-    return combined.slice(0, maxChars).trim();
+    if (combined.length >= 250) {
+      return combined.slice(0, maxChars).trim();
+    }
   } catch {
-    return "";
+    // Fall through to Jina Reader fallback below
   }
+
+  // Fallback: free Jina Reader proxy for sites that block bots or require JS rendering
+  try {
+    const readerRes = await fetch(`https://r.jina.ai/${parsed.toString()}`, {
+      headers: { Accept: "text/plain" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (readerRes.ok) {
+      const md = (await readerRes.text()).trim();
+      if (md.length >= 200) {
+        return md.slice(0, maxChars).trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return "";
 }
