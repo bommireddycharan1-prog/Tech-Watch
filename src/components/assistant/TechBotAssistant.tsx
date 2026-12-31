@@ -1103,13 +1103,30 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
       ws.onclose = (ev) => {
         liveReadyRef.current = false;
         liveWsRef.current = null;
-        if (ev.code !== 1000 && !liveFallbackNotifiedRef.current) {
-          liveFallbackNotifiedRef.current = true;
-          toast({
-            type: "warning",
-            title: `${cfg.model} Live WS unavailable`,
-            message: ev.reason || `Closed (${ev.code}). Using standard voice mode instead.`,
-          });
+        liveTurnAbortedRef.current = true;
+        speakingRef.current = false;
+        busyRef.current = false;
+        if (liveTurnTimerRef.current) {
+          clearTimeout(liveTurnTimerRef.current);
+          liveTurnTimerRef.current = null;
+        }
+        if (ev.code !== 1000) {
+          setActiveAiLabel("GEMINI · REST fallback");
+          if (activeRef.current && !pausedRef.current) {
+            setExpression("listening");
+            if (!recRef.current) startContinuousRecognitionRef.current();
+          }
+          if (!liveFallbackNotifiedRef.current) {
+            liveFallbackNotifiedRef.current = true;
+            toast({
+              type: "warning",
+              title: `${cfg.model} Live WS unavailable`,
+              message:
+                /quota|billing/i.test(ev.reason || "")
+                  ? "Gemini Live quota exceeded. Switch TechBot to Groq or NVIDIA in Settings → AI Purpose Routing, or check Gemini billing."
+                  : ev.reason || `Closed (${ev.code}). Using standard voice mode instead.`,
+            });
+          }
         }
       };
 

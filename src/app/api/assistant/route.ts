@@ -378,8 +378,11 @@ Return ONLY valid JSON:
   });
 
   if (llm?.strictRouted && !llm.text && llm.error) {
+    const isQuota = /429|quota|billing|exceeded/i.test(llm.error);
     return NextResponse.json({
-      reply: `Your selected ${llm.provider.toUpperCase()} key (${llm.label}) returned an error: ${cleanForSpeech(llm.error)}. Please check that key or model in Settings.`,
+      reply: isQuota
+        ? `Your ${llm.provider.toUpperCase()} key (${llm.label}) has exceeded its quota. Please switch TechBot Voice Assistant to Groq or NVIDIA in Settings under AI Purpose Routing, or check billing.`
+        : `Your selected ${llm.provider.toUpperCase()} key (${llm.label}) returned an error: ${cleanForSpeech(llm.error)}. Please check that key or model in Settings.`,
       expression: "warning",
       action: { type: "none" },
       provider: llm.provider,
