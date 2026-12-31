@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
+  Download,
   ExternalLink,
   Newspaper,
   Search,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Input, Modal, PageHeader, Select, Skeleton } from "@/components/ui/primitives";
 import { formatDate, formatRelativeTime } from "@/lib/utils";
+import { exportToCsv } from "@/lib/export-csv";
 import { useApp } from "@/components/providers/AppProviders";
 
 interface AnalysisData {
@@ -276,6 +278,31 @@ export default function NewsPage() {
         eyebrow="Global Technology News Centre"
         title="Verified News & Developments"
         description="Deduplicated feed across 13 global technology categories with transparent publisher attribution and on-demand intelligence analysis."
+        actions={
+          articles.length > 0 ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                exportToCsv(
+                  "tech-watch-news",
+                  ["Title", "Category", "Company", "Source", "Importance", "Published", "URL"],
+                  articles.map((a) => [
+                    a.title,
+                    a.category?.name || "",
+                    a.company?.name || "",
+                    a.sourceName,
+                    a.importance,
+                    a.publishedAt,
+                    a.canonicalUrl,
+                  ])
+                )
+              }
+            >
+              <Download className="w-3.5 h-3.5" /> Export CSV
+            </Button>
+          ) : undefined
+        }
       />
 
       {/* Category Pills */}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -39,6 +39,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useApp } from "@/components/providers/AppProviders";
 import { useScrollLock } from "@/lib/use-scroll-lock";
+import { CommandPalette } from "@/components/layout/CommandPalette";
 import { TechBotAssistant } from "@/components/assistant/TechBotAssistant";
 
 interface NavItem {
@@ -86,6 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   useScrollLock(mobileOpen);
   const [searchQuery, setSearchQuery] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -99,12 +101,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        router.push("/search");
+        setPaletteOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [router]);
+  }, []);
+
+  const breadcrumbs = useMemo(() => {
+    if (!pathname || pathname === "/") return [];
+    const parts = pathname.split("/").filter(Boolean);
+    return parts.map((seg, i) => ({
+      href: "/" + parts.slice(0, i + 1).join("/"),
+      label: seg
+        .replace(/-/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase()),
+    }));
+  }, [pathname]);
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,9 +313,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               placeholder="Search AI models, news, repos, companies…"
               className="hidden sm:block w-full h-9 pl-9 pr-14 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm tw-text-primary placeholder:tw-text-muted focus:outline-none focus:border-blue-500/60 transition"
             />
-            <span className="hidden sm:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono tw-text-muted border border-[var(--border-subtle)] rounded px-1.5 py-0.5">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden sm:inline-flex items-center gap-0.5 absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tw-text-muted hover:tw-text-primary border border-[var(--border-subtle)] hover:border-[var(--border-strong)] rounded px-1.5 py-0.5 transition cursor-pointer"
+              title="Open Command Palette (Ctrl+K)"
+            >
               ⌘K
-            </span>
+            </button>
           </form>
 
           <div className="ml-auto flex items-center gap-2">
@@ -393,7 +411,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-5 pb-24 sm:pb-8 max-w-[1440px] w-full mx-auto">
+          {breadcrumbs.length > 0 && (
+            <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-1.5 text-xs tw-text-muted">
+              <Link href="/" className="hover:tw-text-primary transition">Overview</Link>
+              {breadcrumbs.map((crumb, idx) => (
+                <React.Fragment key={crumb.href}>
+                  <ChevronRight className="w-3 h-3 opacity-50" />
+                  {idx === breadcrumbs.length - 1 ? (
+                    <span className="tw-text-secondary font-medium">{crumb.label}</span>
+                  ) : (
+                    <Link href={crumb.href} className="hover:tw-text-primary transition">
+                      {crumb.label}
+                    </Link>
+                  )}
+                </React.Fragment>
+              ))}
+            </nav>
+          )}
           {children}
         </main>
 
@@ -407,6 +442,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </footer>
       </div>
+      {/* Global Command Palette (Ctrl+K / Cmd+K) */}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {/* Global Floating Voice AI Robot Assistant (visible on EVERY page) */}
       <TechBotAssistant />
     </div>
