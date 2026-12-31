@@ -55,33 +55,40 @@ export function buildDeterministicAnalysis(input: ArticleAnalysisInput): Article
     if (glossary.length >= 4) break;
   }
 
+  const cleanSummary =
+    /trending on hacker news/i.test(input.summary) && input.content && input.content.length > 80
+      ? input.content.slice(0, 420).trim()
+      : input.summary || uniquePoints[0] || input.title;
+
   return {
     method: "DETERMINISTIC",
     provider: "local-extractive",
     model: null,
-    summary: input.summary || uniquePoints[0] || input.title,
+    summary: cleanSummary,
     keyPoints: uniquePoints,
     whatChanged:
-      "Extracted directly from the source headline and lead text. Configure an AI provider key for deeper semantic change synthesis.",
+      "Extracted directly from the linked webpage. Enable an active AI key in Settings → AI API Keys for deeper comparison.",
     whyItMatters:
       entities.length > 0
         ? `Directly references ${entities.slice(0, 5).join(", ")}. Evaluate impact against your watchlist and stack.`
-        : "Published by a monitored source; review the original article to assess relevance.",
+        : "Published by a monitored source; review the excerpt above or enable an active AI key in Settings.",
     whoIsAffected:
       entities.length > 0
         ? `Teams building with or competing alongside ${entities.slice(0, 4).join(", ")}.`
-        : "Review original announcement for affected stakeholders.",
+        : "Readers and teams following this topic.",
     whatsNext:
-      "Configure AI_PROVIDER and API credentials in .env to enable predictive follow-up synthesis. In the meantime, track related releases in Evolution Tracker.",
+      "Add or enable an active AI key in Settings → AI API Keys and test it with Test Key for full ChatGPT-style synthesis.",
     glossary,
     opportunities:
-      "AI-generated opportunity synthesis requires an active AI provider credential.",
+      "Enable an active AI key in Settings → AI API Keys to generate opportunity notes.",
     implications:
-      input.relatedTitles && input.relatedTitles.length > 0
-        ? `Related collected developments include: ${input.relatedTitles.slice(0, 3).join("; ")}.`
-        : "No AI provider configured; displaying source-grounded extractive notes only.",
+      input.content && input.content.length > 120
+        ? input.content.slice(0, 1400).trim()
+        : input.relatedTitles && input.relatedTitles.length > 0
+          ? `Related collected developments include: ${input.relatedTitles.slice(0, 3).join("; ")}.`
+          : "No active AI key responded; displaying extracted source text only.",
     confidenceNote:
-      "DETERMINISTIC EXTRACT (No AI provider configured). Key sentences and entities were extracted programmatically from the original source — no LLM inference was performed.",
+      "SOURCE EXTRACT (No AI provider active or key returned an error). Text was extracted directly from the linked article — no LLM inference was performed.",
   };
 }
 

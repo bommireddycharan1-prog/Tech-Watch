@@ -79,9 +79,11 @@ Content: ${(input.content || "").slice(0, 4500)}`,
     jsonMode: true,
   });
 
-  if (poolResult?.strictRouted && !poolResult.text && poolResult.error) {
+  if (!poolResult?.text && poolResult?.error) {
     const fallback = buildDeterministicAnalysis(input);
-    fallback.confidenceNote = `Strict routing error on ${poolResult.provider.toUpperCase()} (${poolResult.label}): ${poolResult.error}. No other provider was used.`;
+    fallback.confidenceNote = poolResult.strictRouted
+      ? `Selected AI key error (${poolResult.provider.toUpperCase()} • ${poolResult.label}): ${poolResult.error}. No other provider was used because strict routing is enabled.`
+      : `AI provider error: ${poolResult.error}. Check your keys under Settings → AI API Keys.`;
     return fallback;
   }
 
@@ -154,9 +156,9 @@ export async function answerResearchWithFallback(
     jsonMode: false,
   });
 
-  if (poolResult?.strictRouted && !poolResult.text && poolResult.error) {
+  if (!poolResult?.text && poolResult?.error) {
     const fallback = buildDeterministicResearchAnswer(question, context);
-    fallback.answer += `\n\n*(Note: Strict routing error on ${poolResult.provider.toUpperCase()} (${poolResult.label}): ${poolResult.error}. No other provider was used.)*`;
+    fallback.answer += `\n\n*(Note: ${poolResult.strictRouted ? `Strict routing error on ${poolResult.provider.toUpperCase()} (${poolResult.label}): ` : "AI provider error: "}${poolResult.error}.)*`;
     return fallback;
   }
 

@@ -275,20 +275,36 @@ export async function generateWithKeyPool(params: {
   const strictRouted = Boolean(pinnedKeyId);
 
   if (pinnedKeyId) {
-    // Include paused only to check existence; strict routing ONLY uses the chosen key
-    const all = await getOrderedKeyCandidates(false);
-    candidates = all.filter((c) => c.id === pinnedKeyId);
+    // Check active keys first; if missing, check paused keys so we return a clear reason
+    const allActive = await getOrderedKeyCandidates(false);
+    candidates = allActive.filter((c) => c.id === pinnedKeyId);
     if (candidates.length === 0) {
+      const allIncludingPaused = await getOrderedKeyCandidates(true);
+      const pausedMatch = allIncludingPaused.find((c) => c.id === pinnedKeyId);
+      const reason = pausedMatch
+        ? `The key "${pausedMatch.label}" (${pausedMatch.provider.toUpperCase()}) selected in Settings is paused. Click Enable in Settings.`
+        : "The AI key selected in Settings was not found. Please re-select a key under Settings → AI Purpose Routing.";
       logger.warn("Strict AI route key not active or not found", {
         purpose: params.purpose,
         pinnedKeyId,
+        reason,
       });
-      return null;
+      return {
+        text: "",
+        provider: pausedMatch?.provider || "settings",
+        model: pausedMatch?.model || "",
+        label: pausedMatch?.label || "selected key",
+        strictRouted: true,
+        error: reason,
+      };
     }
   } else {
     candidates = await getOrderedKeyCandidates(false);
     if (candidates.length === 0) return null;
   }
+
+  const allErrors: string[] = [];
+  let lastCand: ResolvedKeyCandidate | null = null;
 
   for (const cand of candidates) {
     try {
@@ -439,6 +455,8 @@ export async function generateWithKeyPool(params: {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      lastCand = cand;
+      allErrors.push(`${cand.label} (${cand.provider}): ${msg}`);
       logger.warn(strictRouted ? "Strict routed AI key failed" : "AI key failed; failing over to next key", {
         provider: cand.provider,
         label: cand.label,
@@ -461,6 +479,17 @@ export async function generateWithKeyPool(params: {
         };
       }
     }
+  }
+
+  if (lastCand && allErrors.length > 0) {
+    return {
+      text: "",
+      provider: lastCand.provider,
+      model: lastCand.model,
+      label: lastCand.label,
+      strictRouted: false,
+      error: allErrors.join(" | ").slice(0, 320),
+    };
   }
 
   return null;

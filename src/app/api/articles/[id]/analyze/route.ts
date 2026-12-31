@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { analyzeArticleWithFallback } from "@/lib/ai";
+import { fetchArticlePageText } from "@/lib/article-fetcher";
 import { jsonError, verifyOrigin } from "@/lib/security";
 import { safeJsonParse } from "@/lib/utils";
 
@@ -26,10 +27,23 @@ export async function POST(
       })
     : [];
 
+  // If the stored content is missing or just a short RSS/HN stub, fetch the real linked webpage
+  let fullContent = article.content || "";
+  if (fullContent.trim().length < 400 && article.canonicalUrl) {
+    const fetched = await fetchArticlePageText(article.canonicalUrl, 7500);
+    if (fetched.length > fullContent.length) {
+      fullContent = fetched;
+      // Cache the real extracted text so future re-analyzes are instant
+      await prisma.article
+        .update({ where: { id: article.id }, data: { content: fullContent } })
+        .catch(() => {});
+    }
+  }
+
   const result = await analyzeArticleWithFallback({
     title: article.title,
     summary: article.summary,
-    content: article.content,
+    content: fullContent || article.summary,
     sourceName: article.sourceName,
     url: article.canonicalUrl,
     publishedAt: article.publishedAt.toISOString().slice(0, 10),
