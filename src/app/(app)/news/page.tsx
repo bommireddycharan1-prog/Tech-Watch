@@ -370,8 +370,21 @@ export default function NewsPage() {
       ) : articles.length === 0 ? (
         <EmptyState
           icon={<Newspaper className="w-6 h-6" />}
-          title="No articles found"
-          description="Try broadening your search filters or run live ingestion to pull recent stories from official technology feeds."
+          title="No articles found locally"
+          description={
+            q.trim().length >= 2
+              ? `No local news matched "${q.trim()}". Search the live web with TinyFish instead.`
+              : "Try broadening your search filters or run live ingestion to pull recent stories from official technology feeds."
+          }
+          action={
+            q.trim().length >= 2 ? (
+              <a href={`/search?q=${encodeURIComponent(q.trim())}`}>
+                <Button>
+                  <Search className="w-4 h-4" /> Search Live Web (TinyFish)
+                </Button>
+              </a>
+            ) : undefined
+          }
         />
       ) : (
         <div className="space-y-3">
