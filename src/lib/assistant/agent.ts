@@ -3,7 +3,8 @@ import { liveWebSearch } from "@/lib/tinyfish";
 import { fetchArticlePageText } from "@/lib/article-fetcher";
 import { analyzeArticleWithFallback } from "@/lib/ai";
 import { generateWithKeyPool } from "@/lib/ai/pool";
-import type { AssistantAction } from "./commands";
+import { detectAgentGoal, detectInstantCommandWithReply, type AssistantAction } from "./commands";
+export { detectAgentGoal };
 
 export interface AgentRunInput {
   message: string;
@@ -28,30 +29,6 @@ export interface AgentPlan {
   wantsSave: boolean;
   wantsMonitor: boolean;
   wantsAlerts: boolean;
-}
-
-/**
- * Detects multi-step agent goals (e.g. "find X, analyze it, save it, and explain").
- * Simple 1-word commands ("open news", "dark mode", "hlo") return false so they stay instant.
- */
-export function detectAgentGoal(raw: string): boolean {
-  const text = raw.trim();
-  if (text.length < 14) return false;
-
-  const hasMonitor = /\b(monitor|track|watch|keep\s+checking)\b.+\b(daily|weekly|hourly|automatically|agent|updates?|news|prices?|alerts?)\b/i.test(text);
-  if (hasMonitor) return true;
-
-  const hasCreateAgent = /\b(create|make|set\s*up|add)\s+(an?\s+)?(research\s+)?agent\b/i.test(text);
-  if (hasCreateAgent) return true;
-
-  const intents = [
-    /\b(find|search|fetch|get\s+latest|look\s+up)\b/i.test(text),
-    /\b(analyz|analyse|summariz|summarise|explain|break\s+down|read)\b/i.test(text),
-    /\b(save|bookmark|store\s+in\s+saved)\b/i.test(text),
-    /\b(alert|notification|latest\s+alerts)\b/i.test(text),
-  ].filter(Boolean).length;
-
-  return intents >= 2;
 }
 
 export function extractAgentPlan(message: string): AgentPlan {
@@ -95,6 +72,21 @@ export async function runTechBotAgent(input: AgentRunInput): Promise<AgentRunRes
   let provider = "techbot-agent";
   let model: string | null = null;
   let action: AssistantAction = { type: "none" };
+
+  // 0. If the user asked for a simple compound action without article search (e.g. "open settings and dark mode")
+  if (!plan.wantsAnalyze && !plan.wantsSave && !plan.wantsMonitor && !plan.wantsAlerts) {
+    const fallbackCmd = detectInstantCommandWithReply(input.message);
+    if (fallbackCmd && fallbackCmd.action.type !== "none") {
+      return {
+        reply: fallbackCmd.confirmText || "Done.",
+        expression: "happy",
+        action: fallbackCmd.action,
+        provider,
+        model,
+        agentSteps: [`Executed ${fallbackCmd.action.type}`],
+      };
+    }
+  }
 
   // 1. Optional: check recent alerts if asked
   if (plan.wantsAlerts && input.userId && !plan.wantsAnalyze && !plan.wantsSave) {

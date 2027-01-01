@@ -263,11 +263,12 @@ export function detectInstantCommand(raw: string): AssistantAction | null {
 
 /**
  * Pure client-safe detector for multi-step TechBot Agent goals
- * (e.g. "find X, analyze it, and save it to Saved News" or "monitor Y daily").
+ * (e.g. "find X, analyze it, and save it to Saved News", "open news and analyze",
+ * "monitor Y daily", or any compound multi-action sentence with "and" / "then").
  */
 export function detectAgentGoal(raw: string): boolean {
   const text = raw.trim();
-  if (text.length < 14) return false;
+  if (text.length < 12) return false;
 
   const hasMonitor =
     /\b(monitor|track|watch|keep\s+checking)\b.+\b(daily|weekly|hourly|automatically|agent|updates?|news|prices?|alerts?)\b/i.test(
@@ -281,8 +282,11 @@ export function detectAgentGoal(raw: string): boolean {
     /\b(find|search|fetch|get\s+latest|look\s+up)\b/i.test(text),
     /\b(analyz|analyse|summariz|summarise|explain|break\s+down|read)\b/i.test(text),
     /\b(save|bookmark|store\s+in\s+saved)\b/i.test(text),
+    /\b(open|go\s+to|show|navigate\s+to|take\s+me\s+to)\b/i.test(text),
+    /\b(dark\s*mode|light\s*mode|scroll\s+(up|down|top|bottom)|refresh)\b/i.test(text),
     /\b(alert|notification|latest\s+alerts)\b/i.test(text),
   ].filter(Boolean).length;
 
+  // Trigger agent mode whenever 2+ distinct intents appear in one request
   return intents >= 2;
 }

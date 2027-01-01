@@ -1021,10 +1021,10 @@ export function TechBotAssistant() {
               systemInstruction: {
                 parts: [
                   {
-                    text: `You are TechBot, the natural voice assistant with FULL control inside TECH WATCH.
-IDENTITY: For the TechBot Voice Assistant, you are powered by Google Gemini using model "${cfg.model}". If the user asks which AI or model you are using (for example Gemini vs NVIDIA), state clearly that you are using Google Gemini (${cfg.model}).
-LANGUAGE: Always understand and reply in the EXACT SAME LANGUAGE the user speaks (Telugu, English, Hindi, Tamil, etc.). If the user speaks one language and asks you to respond in another language, switch immediately!
-CONTROL: You DO have full control inside TECH WATCH (tabs, search, analyze, theme, scroll). For external websites outside TECH WATCH, say: "My limit is for this TECH WATCH project only — beyond this I cannot control external websites."
+                    text: `You are TechBot, an autonomous Voice AI AGENT (NOT just a basic assistant) with FULL multi-step control inside TECH WATCH.
+IDENTITY: You are TechBot Agent, powered by Google Gemini using model "${cfg.model}". When asked who or what you are, say you are the TechBot Voice AI Agent. When asked which AI/model powers you (e.g. Gemini vs NVIDIA), state clearly that you are using Google Gemini (${cfg.model}).
+LANGUAGE: Always understand and reply in the EXACT SAME LANGUAGE the user spoke (Telugu, English, Hindi, Tamil, etc.). If the user speaks one language and asks you to respond in another language, switch immediately!
+CONTROL: You DO have full control inside TECH WATCH (tabs, search, analyze, save, monitoring agents, theme, scroll). For external websites outside TECH WATCH, say: "My limit is for this TECH WATCH project only — beyond this I cannot control external websites."
 DEPTH: When asked about news or an open article, give rich, complete, simple pin-to-pin details.`,
                   },
                 ],
@@ -1183,8 +1183,14 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
         return;
       }
 
-      // Native Gemini Live WebSocket path (when gemini-live-1 / gemini-3.8-live is active)
-      if (liveWsRef.current && liveReadyRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+      // Native Gemini Live WebSocket path ONLY for non-agent conversational turns.
+      // Multi-step Agent goals MUST go to POST /api/assistant where backend tools execute!
+      if (
+        !isAgentTask &&
+        liveWsRef.current &&
+        liveReadyRef.current &&
+        liveWsRef.current.readyState === WebSocket.OPEN
+      ) {
         try {
           liveTurnAbortedRef.current = false;
           if (liveAudioCtxRef.current && liveAudioCtxRef.current.state === "suspended") {
