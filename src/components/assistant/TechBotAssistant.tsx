@@ -1246,7 +1246,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
           );
         }
 
-        const reply = data.reply || "Done.";
+        const reply = data.reply?.trim() || "I couldn't get a response right now. Please try asking again.";
         setHistory((prev) => [
           ...prev.slice(-10),
           { role: "user", content: transcript },

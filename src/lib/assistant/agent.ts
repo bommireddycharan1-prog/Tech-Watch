@@ -42,11 +42,14 @@ export function extractAgentPlan(message: string): AgentPlan {
 
   // Clean conversational verbs out to form a sharp search query
   const searchQuery = message
-    .replace(/\b(please|can\s+you|could\s+you|find|search(?:\s+for)?|fetch|get|the|latest|news|articles?|about|on|and|then|analyze|analyse|it|top|first|one|save|bookmark|to\s+saved\s+news|in\s+saved|explain|simply|briefly|summarize|summarise|to\s+me|for\s+me|create\s+an?\s+agent\s+to|monitor|track|daily|weekly|hourly|automatically)\b/gi, " ")
+    .replace(
+      /\b(please|can\s+you|could\s+you|find|search(?:\s+for)?|fetch|get|the|latest|news|articles?|about|on|and|then|also|analyze|analyse|it|this|that|top|first|one|save|saved|bookmark|in\s+the\s+save\s+news|in\s+saved\s+news|to\s+saved\s+news|in\s+saved|explain|simply|briefly|summarize|summarise|to\s+me|for\s+me|create\s+an?\s+agent\s+to|monitor|track|daily|weekly|hourly|automatically|so|you)\b/gi,
+      " "
+    )
     .replace(/[.,?!]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 100);
+    .slice(0, 80);
 
   return {
     wantsSearch,
@@ -73,7 +76,38 @@ export async function runTechBotAgent(input: AgentRunInput): Promise<AgentRunRes
   let model: string | null = null;
   let action: AssistantAction = { type: "none" };
 
-  // 0. If the user asked for a simple compound action without article search (e.g. "open settings and dark mode")
+  // 0a. If user asks to explain an ALREADY-OPEN modal/analysis on screen (e.g. "you analyze it so explain it simply"),
+  // explain the visible screen content directly instead of running a pointless web search!
+  const hasOpenModal = Boolean(input.screenContext && /OPEN MODAL:/i.test(input.screenContext));
+  const referencesCurrentItem = /\b(this|it|that|above|screen|modal|analysis)\b/i.test(input.message);
+  if (hasOpenModal && referencesCurrentItem && plan.wantsAnalyze && !plan.wantsSave && !plan.wantsMonitor) {
+    const screenExplain = await generateWithKeyPool({
+      purpose: "assistant",
+      system:
+        "You are TechBot, an autonomous Voice AI Agent. Explain the article / analysis currently visible on the user's screen clearly, completely, and simply in the EXACT same language the user spoke (Telugu, English, Hindi, etc.). Never reply with just 'Done.' — give a rich, easy-to-understand spoken explanation. No markdown, no bullets, no asterisks.",
+      user: `User asked: ${input.message}\n\nWhat is currently on screen:\n${input.screenContext}`,
+      jsonMode: false,
+    }).catch(() => null);
+
+    const text =
+      screenExplain?.text ||
+      input.screenContext!
+        .replace(/^OPEN MODAL:\s*/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 900);
+
+    return {
+      reply: cleanSpeech(text),
+      expression: "talking",
+      action: { type: "none" },
+      provider: screenExplain?.provider || "screen-context",
+      model: screenExplain?.model || null,
+      agentSteps: ["Read open modal analysis and explained simply"],
+    };
+  }
+
+  // 0b. If the user asked for a simple compound action without article search (e.g. "open settings and dark mode")
   if (!plan.wantsAnalyze && !plan.wantsSave && !plan.wantsMonitor && !plan.wantsAlerts) {
     const fallbackCmd = detectInstantCommandWithReply(input.message);
     if (fallbackCmd && fallbackCmd.action.type !== "none") {

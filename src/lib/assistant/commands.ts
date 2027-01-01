@@ -82,6 +82,12 @@ export function detectInstantCommandWithReply(raw: string): InstantCommandResult
     };
   }
 
+  // DOUBLE SAFETY LOCK: Never let 1-step instant commands hijack multi-step Agent goals
+  // (e.g. "search for nvidia and nokia and analyze it and save it in saved news")
+  if (detectAgentGoal(text)) {
+    return null;
+  }
+
   // Explicit voice-driven language switches (no manual button tap required)
   if (/\b(speak|talk|reply|respond|answer|listen)\s+in\s+telugu\b/i.test(text) || /^in\s+telugu$/i.test(text)) {
     return {
