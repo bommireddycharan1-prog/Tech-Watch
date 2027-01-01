@@ -55,9 +55,12 @@ const ROAM_SPOTS = [
 // Patient silence window after you finish speaking before sending your complete turn.
 // 2.1s prevents cutting you off mid-sentence when you pause briefly to breathe or think.
 const TURN_SILENCE_MS = 2100;
-// Ultra-responsive barge-in threshold: even a single spoken word while robot is talking interrupts immediately
-const BARGE_IN_RMS_THRESHOLD = 0.032;
-const BARGE_IN_HOLD_MS = 120;
+// Calibrated barge-in threshold: catches intentional speech while ignoring room noise
+// and laptop speaker bleed from TechBot's own TTS voice.
+const BARGE_IN_RMS_THRESHOLD = 0.085;
+const BARGE_IN_HOLD_MS = 280;
+// Grace period right after TTS starts so the first spoken syllable never self-interrupts
+const TTS_BARGE_IN_GRACE_MS = 650;
 // Ignore repeated identical transcripts inside this window (prevents TV/room audio loops)
 const DEDUP_WINDOW_MS = 4500;
 
@@ -745,7 +748,7 @@ export function TechBotAssistant() {
       if (pending && !busyRef.current && !speakingRef.current && activeRef.current && !pausedRef.current) {
         flushTurn();
       }
-      if (activeRef.current && !pausedRef.current && !speakingRef.current) {
+      if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current) {
         // Back off smoothly on mobile / rapid exits to stop blinking & OS chime flicker
         if (livedMs < 1400) {
           quickEndCountRef.current = Math.min(quickEndCountRef.current + 1, 5);
@@ -759,7 +762,7 @@ export function TechBotAssistant() {
 
         if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
         restartTimerRef.current = setTimeout(() => {
-          if (activeRef.current && !pausedRef.current && !speakingRef.current && !recRef.current) {
+          if (activeRef.current && !pausedRef.current && !speakingRef.current && !busyRef.current && !recRef.current) {
             startContinuousRecognition();
           }
         }, delayMs);
@@ -810,6 +813,8 @@ export function TechBotAssistant() {
       // ignore
     }
     speakingRef.current = true;
+    bargeInCooldownUntilRef.current = Date.now() + TTS_BARGE_IN_GRACE_MS;
+    loudSinceRef.current = null;
     setExpression("talking");
 
     // Start hands-free barge-in listener on mobile too (safe because SpeechRecognition is stopped)
@@ -1256,7 +1261,7 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
 
         if (ctrl.signal.aborted) return;
 
-        if (data.provider) {
+        if (data.provider && data.provider !== "greeting" && data.provider !== "action") {
           setActiveAiLabel(
             `${data.provider.toUpperCase()}${data.model ? ` · ${data.model}` : ""}`
           );
