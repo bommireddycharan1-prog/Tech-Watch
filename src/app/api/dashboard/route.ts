@@ -44,7 +44,7 @@ export async function GET() {
       prisma.riskAlert.count({ where: { severity: { in: ["HIGH", "CRITICAL"] } } }),
       prisma.article.findMany({
         where: { isDuplicateOf: null },
-        orderBy: [{ publishedAt: "desc" }],
+        orderBy: [{ collectedAt: "desc" }, { publishedAt: "desc" }],
         take: 10,
         include: {
           category: { select: { slug: true, name: true, color: true } },

@@ -38,8 +38,8 @@ export async function GET(req: Request) {
         where,
         orderBy:
           sort === "importance"
-            ? [{ importanceScore: "desc" }, { publishedAt: "desc" }]
-            : [{ publishedAt: "desc" }],
+            ? [{ importanceScore: "desc" }, { collectedAt: "desc" }, { publishedAt: "desc" }]
+            : [{ collectedAt: "desc" }, { publishedAt: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
         include: {
