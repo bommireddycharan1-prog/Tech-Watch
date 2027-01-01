@@ -160,18 +160,32 @@ export async function runSingleSourceIngestion(sourceId: string): Promise<Source
         const entities = extractEntities(combined);
         const importance = computeImportance(combined, source.isOfficial);
 
+        // Guard TiDB MySQL VARCHAR limits (canonicalUrl/title <= 512, author/sourceName <= 191)
+        const safeCanonical = canonical.trim();
+        if (safeCanonical.length > 500) {
+          duplicates++;
+          continue;
+        }
+        const safeTitle = item.title.trim().slice(0, 480);
+        const safeAuthor = item.author ? item.author.trim().slice(0, 180) : null;
+        const safeSourceName = item.sourceName.trim().slice(0, 180);
+        const safePublishedAt =
+          item.publishedAt instanceof Date && !Number.isNaN(item.publishedAt.getTime())
+            ? item.publishedAt
+            : new Date();
+
         const saved = await prisma.article.create({
           data: {
-            canonicalUrl: canonical,
-            contentHash,
-            title: item.title,
+            canonicalUrl: safeCanonical,
+            contentHash: contentHash.slice(0, 180),
+            title: safeTitle,
             summary: item.summary,
             content: item.content ?? null,
-            author: item.author ?? null,
+            author: safeAuthor,
             imageUrl: item.imageUrl ?? null,
             categoryId,
             sourceId: source.id,
-            sourceName: item.sourceName,
+            sourceName: safeSourceName,
             companyId,
             importance: importance.level,
             importanceScore: importance.score,
@@ -179,7 +193,7 @@ export async function runSingleSourceIngestion(sourceId: string): Promise<Source
             entitiesJson: JSON.stringify(entities),
             aiStatus: "PENDING",
             isDuplicateOf: duplicateOfId,
-            publishedAt: item.publishedAt,
+            publishedAt: safePublishedAt,
           },
         });
 

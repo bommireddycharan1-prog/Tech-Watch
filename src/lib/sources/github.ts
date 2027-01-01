@@ -39,8 +39,8 @@ export async function fetchGitHubAdapter(baseUrl?: string): Promise<AdapterResul
     ? baseUrl.split("?")[0]
     : "https://api.github.com/search/repositories";
 
-  // Single combined query to respect unauthenticated GitHub Search API rate limits
-  const q = `(topic:ai OR topic:llm OR topic:agent) pushed:>${thirtyDaysAgo} stars:>500`;
+  // Clean GitHub Search API query (avoids parenthesized OR groups that return 0 items)
+  const q = `topic:ai stars:>500 pushed:>${thirtyDaysAgo}`;
   const url = `${endpoint}?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=30`;
   const res = await fetch(url, {
     headers,
