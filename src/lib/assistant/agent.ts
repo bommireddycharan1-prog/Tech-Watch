@@ -172,28 +172,47 @@ export async function runTechBotAgent(input: AgentRunInput): Promise<AgentRunRes
   } | null = null;
 
   if (plan.wantsSearch && plan.searchQuery.length >= 2) {
-    const dbHits = await prisma.article.findMany({
-      where: {
-        isDuplicateOf: null,
-        OR: [
-          { title: { contains: plan.searchQuery } },
-          { summary: { contains: plan.searchQuery } },
-        ],
-      },
-      orderBy: [{ collectedAt: "desc" }, { publishedAt: "desc" }],
-      take: 3,
-      select: {
-        id: true,
-        title: true,
-        summary: true,
-        canonicalUrl: true,
-        sourceName: true,
-        publishedAt: true,
-      },
-    });
+    const kws = plan.searchQuery
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3)
+      .slice(0, 5);
 
-    if (dbHits.length > 0) {
-      const h = dbHits[0];
+    const dbHits =
+      kws.length > 0
+        ? await prisma.article.findMany({
+            where: {
+              isDuplicateOf: null,
+              OR: kws.flatMap((kw) => [
+                { title: { contains: kw } },
+                { summary: { contains: kw } },
+              ]),
+            },
+            orderBy: [{ collectedAt: "desc" }, { publishedAt: "desc" }],
+            take: 8,
+            select: {
+              id: true,
+              title: true,
+              summary: true,
+              canonicalUrl: true,
+              sourceName: true,
+              publishedAt: true,
+            },
+          })
+        : [];
+
+    // Rank articles by how many query keywords match
+    const scoredHits = dbHits
+      .map((h) => {
+        const hay = `${h.title} ${h.summary}`.toLowerCase();
+        const score = kws.filter((kw) => hay.includes(kw)).length;
+        return { h, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const bestHit = scoredHits[0];
+    if (bestHit && bestHit.score >= Math.min(2, kws.length)) {
+      const h = bestHit.h;
       topArticle = {
         id: h.id,
         title: h.title,

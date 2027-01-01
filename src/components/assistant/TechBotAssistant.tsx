@@ -52,8 +52,9 @@ const ROAM_SPOTS = [
   { bottom: 24, right: 210 },
 ];
 
-// Silence window after you stop speaking before sending your complete turn
-const TURN_SILENCE_MS = 1050;
+// Patient silence window after you finish speaking before sending your complete turn.
+// 2.1s prevents cutting you off mid-sentence when you pause briefly to breathe or think.
+const TURN_SILENCE_MS = 2100;
 // Ultra-responsive barge-in threshold: even a single spoken word while robot is talking interrupts immediately
 const BARGE_IN_RMS_THRESHOLD = 0.032;
 const BARGE_IN_HOLD_MS = 120;
