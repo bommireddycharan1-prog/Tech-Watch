@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Mic, Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
-import { detectInstantCommandWithReply } from "@/lib/assistant/commands";
+import { detectAgentGoal, detectInstantCommandWithReply } from "@/lib/assistant/commands";
 
 type RobotExpression =
   | "idle"
@@ -1146,7 +1146,10 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
 
       // Execute ultrafast instant project-control commands immediately (<50ms) and speak
       // an accurate confirmation — NEVER let the LLM falsely say "I cannot open that page"!
-      const instant = detectInstantCommandWithReply(transcript);
+      // Route multi-step goals (e.g. "find X, analyze it, and save it") to the real Agent backend
+      // instead of stopping at a single 1-step instant command.
+      const isAgentTask = detectAgentGoal(transcript);
+      const instant = isAgentTask ? null : detectInstantCommandWithReply(transcript);
       if (instant) {
         if (instant.action.type === "stop_speaking") {
           abortInFlight();

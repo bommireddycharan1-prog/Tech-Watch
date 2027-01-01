@@ -260,3 +260,29 @@ export function detectInstantCommandWithReply(raw: string): InstantCommandResult
 export function detectInstantCommand(raw: string): AssistantAction | null {
   return detectInstantCommandWithReply(raw)?.action || null;
 }
+
+/**
+ * Pure client-safe detector for multi-step TechBot Agent goals
+ * (e.g. "find X, analyze it, and save it to Saved News" or "monitor Y daily").
+ */
+export function detectAgentGoal(raw: string): boolean {
+  const text = raw.trim();
+  if (text.length < 14) return false;
+
+  const hasMonitor =
+    /\b(monitor|track|watch|keep\s+checking)\b.+\b(daily|weekly|hourly|automatically|agent|updates?|news|prices?|alerts?)\b/i.test(
+      text
+    );
+  if (hasMonitor) return true;
+
+  if (/\b(create|make|set\s*up|add)\s+(an?\s+)?(research\s+)?agent\b/i.test(text)) return true;
+
+  const intents = [
+    /\b(find|search|fetch|get\s+latest|look\s+up)\b/i.test(text),
+    /\b(analyz|analyse|summariz|summarise|explain|break\s+down|read)\b/i.test(text),
+    /\b(save|bookmark|store\s+in\s+saved)\b/i.test(text),
+    /\b(alert|notification|latest\s+alerts)\b/i.test(text),
+  ].filter(Boolean).length;
+
+  return intents >= 2;
+}

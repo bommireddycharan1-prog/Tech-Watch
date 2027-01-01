@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { generateWithKeyPool, getAIRouting, getOrderedKeyCandidates, SUPPORTED_PROVIDERS } from "@/lib/ai/pool";
+import { detectAgentGoal, runTechBotAgent } from "@/lib/assistant/agent";
+import { getCurrentUser } from "@/lib/auth";
 import { liveWebSearch } from "@/lib/tinyfish";
 import { jsonError, verifyOrigin } from "@/lib/security";
 
@@ -265,6 +267,27 @@ export async function POST(req: Request) {
       action: { type: "none" },
       provider: "greeting",
       searchProvider: "none",
+      sources: [],
+    });
+  }
+
+  // Multi-step Voice AI Agent mode (Search -> Fetch -> Analyze -> Save -> Monitor -> Explain)
+  if (detectAgentGoal(message)) {
+    const user = await getCurrentUser().catch(() => null);
+    const agentResult = await runTechBotAgent({
+      message,
+      userId: user?.id ?? null,
+      currentPath,
+      screenContext,
+    });
+    return NextResponse.json({
+      reply: agentResult.reply,
+      expression: agentResult.expression,
+      action: agentResult.action,
+      provider: agentResult.provider,
+      model: agentResult.model,
+      agentSteps: agentResult.agentSteps,
+      searchProvider: "agent",
       sources: [],
     });
   }
