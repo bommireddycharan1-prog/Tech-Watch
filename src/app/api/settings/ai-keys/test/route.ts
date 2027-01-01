@@ -125,13 +125,31 @@ export async function POST(req: Request) {
       await prisma.aIKeyConfig.update({ where: { id: row.id }, data: { lastError: msg } }).catch(() => {});
       return NextResponse.json({ ok: false, provider: row.provider, model, latencyMs, message: msg });
     }
+    const data = (await res.json().catch(() => ({}))) as {
+      choices?: Array<{
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }> | null;
+          reasoning_content?: string | null;
+        };
+      }>;
+    };
+    const msgObj = data.choices?.[0]?.message;
+    const rawText = Array.isArray(msgObj?.content)
+      ? msgObj.content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("").trim()
+      : typeof msgObj?.content === "string"
+        ? msgObj.content.trim()
+        : "";
+    const hasAnyText = Boolean(rawText || msgObj?.reasoning_content?.trim());
+
     await prisma.aIKeyConfig.update({ where: { id: row.id }, data: { lastUsedAt: new Date(), lastError: null } }).catch(() => {});
     return NextResponse.json({
       ok: true,
       provider: row.provider,
       model,
       latencyMs,
-      message: `Connected to ${model} (${latencyMs}ms)`,
+      message: hasAnyText
+        ? `Connected to ${model} (${latencyMs}ms)`
+        : `Connected (${latencyMs}ms), but ${model} returned empty content (try max_tokens or another model).`,
     });
   } catch (err) {
     const latencyMs = Date.now() - started;

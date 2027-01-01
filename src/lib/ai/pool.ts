@@ -41,6 +41,7 @@ export const SUPPORTED_PROVIDERS = [
     defaultModel: "meta/llama-3.3-70b-instruct",
     recommendedModels: [
       "meta/llama-3.3-70b-instruct",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
       "meta/llama-3.1-405b-instruct",
       "meta/llama-3.1-70b-instruct",
       "nvidia/llama-3.1-nemotron-70b-instruct",
@@ -415,14 +416,15 @@ export async function generateWithKeyPool(params: {
           const payload: Record<string, unknown> = {
             model: mName,
             temperature: params.jsonMode ? 0.2 : 0.35,
+            max_tokens: 2048,
             messages: [
               { role: "system", content: params.system },
               { role: "user", content: params.user },
             ],
           };
-          // Reasoning models (e.g. openai/gpt-oss-*, deepseek-r1) can return empty/broken JSON
-          // when forced into response_format: json_object.
-          const isReasoningModel = /gpt-oss|deepseek-r1|qwq|o1-|o3-/i.test(mName);
+          // Reasoning / VL models (e.g. openai/gpt-oss-*, deepseek-r1, nemotron-*) can return
+          // empty/broken JSON when forced into response_format: json_object.
+          const isReasoningModel = /gpt-oss|deepseek-r1|nemotron|qwq|o1-|o3-/i.test(mName);
           if (params.jsonMode && (cand.provider === "openai" || cand.provider === "groq") && !isReasoningModel) {
             payload.response_format = { type: "json_object" };
           }
@@ -457,11 +459,27 @@ export async function generateWithKeyPool(params: {
             throw new Error(lastOpenAiErr);
           }
           const data = (await res.json()) as {
-            choices?: Array<{ message?: { content?: string } }>;
+            choices?: Array<{
+              message?: {
+                content?: string | Array<{ type?: string; text?: string }> | null;
+                reasoning_content?: string | null;
+              };
+            }>;
           };
-          text = data.choices?.[0]?.message?.content?.trim() || "";
+          const msgObj = data.choices?.[0]?.message;
+          const rawContent = Array.isArray(msgObj?.content)
+            ? msgObj.content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("")
+            : typeof msgObj?.content === "string"
+              ? msgObj.content
+              : "";
+          // Strip <think>...</think> reasoning blocks emitted by Nemotron / DeepSeek / Qwen / GPT-OSS
+          const strippedContent = rawContent
+            .replace(/<think>[\s\S]*?<\/think>/gi, "")
+            .replace(/<think>[\s\S]*$/gi, "")
+            .trim();
+          text = strippedContent || (msgObj?.reasoning_content?.trim() ?? "");
           if (!text) {
-            throw new Error(`${cand.provider} returned empty response`);
+            throw new Error(`${cand.provider} (${mName}) returned empty response`);
           }
           break;
         }

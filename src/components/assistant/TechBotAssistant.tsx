@@ -1230,6 +1230,22 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
             history: historyRef.current.slice(-10),
           }),
         });
+        if (!res.ok) {
+          const errMsg = `Assistant request failed (HTTP ${res.status}).`;
+          toast({ type: "warning", title: "Agent error", message: errMsg });
+          setExpression("warning");
+          speakFullReply("Sorry, the server returned an error. Please try again in a moment.", () => {
+            busyRef.current = false;
+            if (activeRef.current && !pausedRef.current) {
+              setExpression("listening");
+              if (!recRef.current) startContinuousRecognitionRef.current();
+            } else {
+              setExpression("idle");
+            }
+          });
+          return;
+        }
+
         const data = (await res.json()) as {
           reply?: string;
           provider?: string;
@@ -1267,14 +1283,21 @@ DEPTH: When asked about news or an open article, give rich, complete, simple pin
         });
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return;
+        const msg = err instanceof Error ? err.message : "Network error";
+        toast({ type: "warning", title: "Agent unreachable", message: msg });
         busyRef.current = false;
-        setExpression(activeRef.current && !pausedRef.current ? "listening" : "warning");
-        if (activeRef.current && !pausedRef.current && !recRef.current) {
-          startContinuousRecognitionRef.current();
-        }
+        setExpression("warning");
+        speakFullReply("I couldn't reach the server right now. Please try again.", () => {
+          if (activeRef.current && !pausedRef.current) {
+            setExpression("listening");
+            if (!recRef.current) startContinuousRecognitionRef.current();
+          } else {
+            setExpression("idle");
+          }
+        });
       }
     },
-    [abortInFlight, cancelSpeech, captureScreenContext, executeInAppAction, speakFullReply, stopRecognition]
+    [abortInFlight, cancelSpeech, captureScreenContext, executeInAppAction, speakFullReply, stopRecognition, toast]
   );
 
   const processSpeechRef = useRef(processSpeech);
